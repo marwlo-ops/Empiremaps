@@ -70,7 +70,7 @@ html,body{width:100%;max-width:100%;overflow-x:hidden}.shell,.main,.content{min-
             <input class="field" id="honorFilter" placeholder="Szukaj nicku lub sojuszu" style="flex:2;min-width:190px">
             <select class="field" id="honorSort" style="flex:1;min-width:180px">
               <option value="newest">Najnowsze zmiany</option><option value="oldest">Najstarsze zmiany</option>
-              <option value="gain">Największe zyski</option><option value="loss">Największe straty</option><option value="abs">Największe zmiany</option>
+              <option value="gain">Największe pojedyncze zyski</option><option value="loss">Największe pojedyncze straty</option><option value="gain_total">Największy łączny zysk gracza</option><option value="loss_total">Największa łączna strata gracza</option><option value="abs">Największe zmiany</option>
             </select>
           </div>
           <div class="searchrow" style="margin-top:10px">
@@ -524,7 +524,7 @@ document.querySelectorAll("[data-calendar-view]").forEach(b=>b.onclick=()=>loadC
 $("calendarRefresh").onclick=()=>loadCalendar(calendarCurrentView,true);
 
 
-var honorRows=[];
+var honorRows=[], honorPlayerSummaries=[];
 function fmtHonor(value){return Number(value||0).toLocaleString("pl-PL")}
 function honorTime(x){return new Date(Number(x.observed_at)*1000).toLocaleString("pl-PL")}
 function honorSort(rows){
@@ -562,8 +562,9 @@ function populateHonorPlayers(){
  const sel=$("honorPlayerSelect");if(!sel)return;
  const previous=sel.value;
  const players=new Map();
- honorRows.forEach(x=>players.set(String(x.player_key||x.player),{key:String(x.player_key||x.player),name:x.player||"Nieznany gracz",alliance:x.alliance||""}));
- sel.innerHTML='<option value="">Wybierz gracza — cały serwer</option>'+[...players.values()].sort((a,b)=>a.name.localeCompare(b.name,"pl")).map(p=>'<option value="'+esc(p.key)+'">'+esc(p.name)+(p.alliance?' · '+esc(p.alliance):'')+'</option>').join("");
+ honorPlayerSummaries.forEach(x=>players.set(String(x.player_key),x));
+ honorRows.forEach(x=>{const key=String(x.player_key||x.player);if(!players.has(key))players.set(key,{player_key:key,player:x.player||"Nieznany gracz",alliance:x.alliance||"",gain_total:0,loss_total:0});});
+ sel.innerHTML='<option value="">Wybierz gracza — cały serwer</option>'+[...players.values()].sort((a,b)=>String(a.player).localeCompare(String(b.player),"pl")).map(p=>'<option value="'+esc(p.player_key)+'">'+esc(p.player)+(p.alliance?' · '+esc(p.alliance):'')+' · +'+fmtHonor(p.gain_total||0)+' / −'+fmtHonor(p.loss_total||0)+'</option>').join("");
  if([...sel.options].some(o=>o.value===previous))sel.value=previous;
 }
 async function loadHonorChanges(refresh=false){
