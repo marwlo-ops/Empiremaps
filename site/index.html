@@ -571,10 +571,12 @@ function renderHonor(){
 function populateHonorPlayers(){
  const sel=$("honorPlayerSelect");if(!sel)return;
  const previous=sel.value;
+ const needle=($("honorFilter")?.value||"").trim().toLocaleLowerCase("pl-PL");
  const players=new Map();
  honorPlayerSummaries.forEach(x=>players.set(String(x.player_key),x));
  honorRows.forEach(x=>{const key=String(x.player_key||x.player);if(!players.has(key))players.set(key,{player_key:key,player:x.player||"Nieznany gracz",alliance:x.alliance||"",gain_total:0,loss_total:0});});
- sel.innerHTML='<option value="">Wybierz gracza — cały serwer</option>'+[...players.values()].sort((a,b)=>String(a.player).localeCompare(String(b.player),"pl")).map(p=>'<option value="'+esc(p.player_key)+'">'+esc(p.player)+(p.alliance?' · '+esc(p.alliance):'')+' · +'+fmtHonor(p.gain_total||0)+' / −'+fmtHonor(p.loss_total||0)+'</option>').join("");
+ const filtered=[...players.values()].filter(p=>!needle||(String(p.player||"")+" "+String(p.alliance||"")).toLocaleLowerCase("pl-PL").includes(needle));
+ sel.innerHTML='<option value="">Wybierz gracza — cały serwer ('+filtered.length+')</option>'+filtered.sort((a,b)=>String(a.player).localeCompare(String(b.player),"pl")).map(p=>'<option value="'+esc(p.player_key)+'">'+esc(p.player)+(p.alliance?' · '+esc(p.alliance):'')+' · +'+fmtHonor(p.gain_total||0)+' / −'+fmtHonor(p.loss_total||0)+'</option>').join("");
  if([...sel.options].some(o=>o.value===previous))sel.value=previous;
 }
 async function loadHonorChanges(refresh=false){
@@ -594,7 +596,7 @@ async function loadHonorChanges(refresh=false){
  finally{if(btn){btn.disabled=false;btn.textContent="Odśwież honor";}}
 }
 $("honorRefresh").onclick=()=>loadHonorChanges(true);
-$("honorFilter").addEventListener("input",renderHonor);\n$("honorSort").addEventListener("change",renderHonor);\n$("honorPlayerSelect").addEventListener("change",renderHonor);\n$("honorPlayerClear").onclick=()=>{$("honorPlayerSelect").value="";renderHonor();};
+$("honorFilter").addEventListener("input",()=>{populateHonorPlayers();renderHonor();});\n$("honorSort").addEventListener("change",renderHonor);\n$("honorPlayerSelect").addEventListener("change",renderHonor);\n$("honorPlayerClear").onclick=()=>{$("honorPlayerSelect").value="";renderHonor();};
 const targetRadarNumberIds=["targetLevelMin","targetLevelMax","targetMightMin","targetMightMax","targetDistanceMin","targetDistanceMax","targetHonorMin","targetHonorMax","targetGloryMin","targetGloryMax","targetLootMin","targetLootMax"];
 $("targetRadarRun").onclick=async()=>{
   const origin=$("targetOriginPlayer").value.trim(),btn=$("targetRadarRun"),out=$("targetRadarResult");
