@@ -1635,7 +1635,11 @@ async def _e4k_highscore(list_type: int):
             if pid is not None:
                 parsed.append((rank, str(pid), profile))
         parsed.sort(key=lambda x: x[0])
-        actual_start = frame - 2
+        # The server shifts the final six-entry window left when the requested
+        # offset reaches the end (e.g. SV=207 returns ranks 200-205 for LR=205).
+        # Clamp the expected start so the overlapping tail page is validated,
+        # not incorrectly rejected as a one-entry page.
+        actual_start = min(frame - 2, max(1, total - 5))
         expected_end = min(total, actual_start + 5)
         expected = list(range(actual_start, expected_end + 1))
         ranks = [x[0] for x in parsed]
