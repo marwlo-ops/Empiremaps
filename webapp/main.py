@@ -590,7 +590,7 @@ async def bot_doves(server: str = "E4K_PL1_BETA", page_limit: int = 200, allianc
     if cached and time.time() - cached.get("loaded", 0) < 300:
         items = [x for x in cached["items"] if (not alliance.strip() or x["alliance"].casefold() == alliance.strip().casefold()) and (not player.strip() or player.strip().casefold() in x["player"].casefold())]
         items.sort(key=lambda x: x["peace_disabled_at"])
-        return {"server": key, "items": items, "count": len(items), "alliances": cached["alliances"], "scanned_players": cached["scanned_players"], "cached": True, "ready": True, "generated_at": cached["generated_at"]}
+        return {"server": key, "items": items, "count": len(items), "alliances": cached["alliances"], "scanned_players": cached["scanned_players"], "cached": True, "ready": True, "warning": cached.get("warning"), "generated_at": cached["generated_at"]}
     task = BOT_DOVE_TASKS.get(key)
     status = BOT_DOVE_STATUS.get(key, {})
     if task is None and status.get("error"):
