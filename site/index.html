@@ -58,15 +58,14 @@ html,body{width:100%;max-width:100%;overflow-x:hidden}.shell,.main,.content{min-
       <section class="view" id="view-honor">
         <div class="welcome"><div><div class="eyebrow">INTELIGENCJA • RANKINGI</div><h1>Historia honoru</h1><p>Zmiany honoru wszystkich graczy na wybranym serwerze.</p></div></div>
         <div class="grid">
-          <div class="metric"><span class="micon">♟</span><b id="honorTracked">—</b><span>Gracze ze zmianą honoru</span></div>
-          <div class="metric"><span class="micon">📈</span><b id="honorGains">—</b><span>Wzrosty w ostatnim skanie</span></div>
-          <div class="metric"><span class="micon">📉</span><b id="honorLosses">—</b><span>Spadki w ostatnim skanie</span></div>
-          <div class="metric"><span class="micon">⇄</span><b id="honorPairs">—</b><span>Możliwe pary zmian</span></div>
+          <div class="metric"><span class="micon">♟</span><b id="honorTracked">—</b><span>Gracze ze zmianą w 7 dni</span></div>
+          <div class="metric"><span class="micon">📈</span><b id="honorGains">—</b><span>Wykryte wzrosty honoru</span></div>
+          <div class="metric"><span class="micon">📉</span><b id="honorLosses">—</b><span>Wykryte spadki honoru</span></div>
+          <div class="metric"><span class="micon">🕒</span><b>7 dni</b><span>Zakres historii</span></div>
         </div>
-        <div class="panel" style="margin-bottom:16px"><div class="panel-title"><h2>Monitoring serwera</h2><button class="btn primary" id="honorRefresh">Skanuj honor teraz</button></div><div class="notice" id="honorStatus">Skan porównuje honor z poprzednim pomiarem. Wyświetlane są wyłącznie wykryte wzrosty i spadki.</div><div class="sub" style="margin-top:10px">Dane porównywane są z poprzednim odczytem API. Pierwszy skan nie tworzy fikcyjnych zmian.</div></div>
-        
-        <div class="panel" style="margin-bottom:16px"><div class="panel-title"><h2>Możliwe pary — ta sama wartość straty i zysku</h2></div><div class="result" id="honorPairsResult"><div class="notice">Brak dopasowań.</div></div></div>
-        <div class="panel"><div class="panel-title"><h2>Wykryte zmiany honoru</h2><input class="field" id="honorFilter" placeholder="Filtruj po graczu lub sojuszu" style="max-width:320px"></div><div class="result" id="honorResult"><div class="notice">Tutaj pojawią się wyłącznie wykryte wzrosty i spadki honoru.</div></div></div>
+        <div class="panel" style="margin-bottom:16px"><div class="panel-title"><h2>Monitoring całego serwera PL1</h2><button class="btn primary" id="honorRefresh">Odśwież honor</button></div><div class="notice" id="honorStatus">Historia honoru z ostatnich 7 dni — z podziałem na zyski i straty.</div><div class="sub" style="margin-top:10px">Każdy wpis pokazuje gracza, sojusz, liczbę punktów zmiany oraz dokładny czas wykrycia.</div></div>
+        <div class="panel" style="margin-bottom:16px"><div class="panel-title"><h2>📈 Kto zyskał honor</h2><input class="field" id="honorFilter" placeholder="Filtruj gracza lub sojusz" style="max-width:320px"></div><div class="result" id="honorGainsResult"><div class="notice">Brak wzrostów honoru w wybranym okresie.</div></div></div>
+        <div class="panel"><div class="panel-title"><h2>📉 Kto stracił honor</h2></div><div class="result" id="honorLossesResult"><div class="notice">Brak spadków honoru w wybranym okresie.</div></div></div>
       </section>
       <section class="view" id="view-server"><div class="welcome"><div><div class="eyebrow">ANALITYKA ŚWIATA</div><h1>Statystyki serwera</h1><p>Globalne statystyki wybranego świata gry.</p></div></div><div class="panel"><div class="panel-title"><h2>Podsumowanie świata</h2><button class="btn primary" id="serverSearch">Odśwież dane</button></div><div class="result" id="serverResult"></div></div></section>
       <section class="view" id="view-map"><div class="welcome"><div><div class="eyebrow">TAKTYKA</div><h1>Mapa i radar</h1><p>Wyszukiwanie celów, analiza obiektów i podgląd ruchów serwera.</p></div></div>
@@ -508,28 +507,33 @@ document.querySelectorAll("[data-calendar-view]").forEach(b=>b.onclick=()=>loadC
 $("calendarRefresh").onclick=()=>loadCalendar(calendarCurrentView,true);
 
 
-var honorRows=[],honorPairs=[];
+var honorRows=[];
 function fmtHonor(value){return Number(value||0).toLocaleString("pl-PL")}
 function renderHonor(){
  const needle=($("honorFilter").value||"").trim().toLocaleLowerCase("pl-PL");
- const matches=x=>!needle||(x.player+" "+x.alliance).toLocaleLowerCase("pl-PL").includes(needle);
- const rows=honorRows.filter(matches);
- $("honorTracked").textContent=new Set(honorRows.map(x=>x.player)).size;$("honorGains").textContent=honorRows.filter(x=>x.delta>0).length;$("honorLosses").textContent=honorRows.filter(x=>x.delta<0).length;$("honorPairs").textContent=honorPairs.length;
-
- $("honorResult").innerHTML=rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Gracz</th><th>Sojusz</th><th>Zmiana</th><th>Przed</th><th>Po</th><th>Data</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+esc(x.player)+'</td><td>'+esc(x.alliance||"—")+'</td><td style="font-weight:800;color:'+(x.delta>0?'var(--green)':'var(--red)')+'">'+(x.delta>0?'+':'')+fmtHonor(x.delta)+'</td><td>'+fmtHonor(x.before)+'</td><td>'+fmtHonor(x.after)+'</td><td>'+new Date(x.observed_at*1000).toLocaleString("pl-PL")+'</td></tr>').join("")+'</tbody></table></div>':'<div class="notice">Brak zmian pasujących do filtra.</div>';
- $("honorPairsResult").innerHTML=honorPairs.length?honorPairs.map(pair=>'<div class="notice" style="margin-bottom:8px"><b style="color:var(--red)">'+esc(pair.find(x=>x.delta<0)?.player||"—")+'</b> stracił '+fmtHonor(Math.abs(pair[0].delta))+' honoru ⇄ <b style="color:var(--green)">'+esc(pair.find(x=>x.delta>0)?.player||"—")+'</b> zyskał '+fmtHonor(Math.abs(pair[0].delta))+'<div class="sub">Zgodność wartości w tym samym skanie — transfer niepotwierdzony</div></div>').join(""):'<div class="notice">Nie znaleziono par o identycznej wartości zmiany.</div>';
+ const matches=x=>!needle||(String(x.player||"")+" "+String(x.alliance||"")).toLocaleLowerCase("pl-PL").includes(needle);
+ const rows=honorRows.filter(matches).sort((a,b)=>Number(b.observed_at)-Number(a.observed_at));
+ const gains=rows.filter(x=>Number(x.delta)>0),losses=rows.filter(x=>Number(x.delta)<0);
+ $("honorTracked").textContent=new Set(rows.map(x=>x.player)).size;
+ $("honorGains").textContent=gains.length;
+ $("honorLosses").textContent=losses.length;
+ const card=x=>'<div class="notice" style="margin-bottom:8px"><div style="font-weight:800;font-size:1.04rem;color:'+(x.delta>0?'var(--green)':'var(--red)')+'">'+esc(x.player||"Nieznany gracz")+' · '+(x.delta>0?'+':'')+fmtHonor(x.delta)+' pkt.</div><div class="sub">'+esc(x.alliance||"Bez sojuszu")+' · '+new Date(Number(x.observed_at)*1000).toLocaleString("pl-PL")+'</div><div style="margin-top:7px">Honor: <b>'+fmtHonor(x.before)+'</b> → <b>'+fmtHonor(x.after)+'</b></div></div>';
+ $("honorGainsResult").innerHTML=gains.length?gains.map(card).join(""):'<div class="notice">Brak wykrytych wzrostów honoru w ostatnich 7 dniach.</div>';
+ $("honorLossesResult").innerHTML=losses.length?losses.map(card).join(""):'<div class="notice">Brak wykrytych spadków honoru w ostatnich 7 dniach.</div>';
 }
 async function loadHonorChanges(refresh=false){
  const btn=$("honorRefresh");if(btn){btn.disabled=true;btn.textContent=refresh?"Skanowanie…":"Odświeżanie…";}
- $("honorStatus").textContent=refresh?"Porównywanie honoru z poprzednim pomiarem — wykrywanie zmian…":"Pobieranie zapisanej historii…";
+ $("honorStatus").textContent=refresh?"Pobieranie aktualnego rankingu i porównywanie zmian…":"Wczytywanie historii honoru z ostatnich 7 dni…";
  try{
   let data=await api("/api/bot/honor-changes?server="+server()+"&refresh="+(refresh?"true":"false")+"&limit=1000");
-  if(refresh&&data.scan?.running){for(let attempt=0;attempt<120&&data.scan?.running;attempt++){const done=Number(data.scan.players_scanned||0);$("honorStatus").textContent="Skan honoru trwa w tle… dotychczas: "+fmtHonor(done)+" graczy.";await new Promise(resolve=>setTimeout(resolve,5000));data=await api("/api/bot/honor-changes?server="+server()+"&refresh=false&limit=1000");}}
-  honorRows=data.events||[];honorPairs=data.pairs||[];
-  $("honorStatus").textContent=data.scan?.warning?"Błąd skanu: "+data.scan.warning:(data.scan?.refreshed?"Skan zakończony. Sprawdzono graczy: "+fmtHonor(data.scan.players_scanned)+", stron: "+data.scan.pages+".":"Ostatni zapis: "+(data.last_scan?new Date(data.last_scan*1000).toLocaleString("pl-PL"):"brak — uruchom pierwszy skan."));
+  if(refresh&&data.scan?.running){for(let attempt=0;attempt<120&&data.scan?.running;attempt++){const done=Number(data.scan.players_scanned||0);$("honorStatus").textContent="Skan całego PL1 trwa… sprawdzono: "+fmtHonor(done)+" graczy.";await new Promise(resolve=>setTimeout(resolve,5000));data=await api("/api/bot/honor-changes?server="+server()+"&refresh=false&limit=1000");}}
+  if(data.history_import?.running){for(let attempt=0;attempt<60&&data.history_import?.running;attempt++){ $("honorStatus").textContent="Uzupełniam historyczne zmiany honoru z Empirenew… dodano: "+fmtHonor(data.history_import.imported||0)+".";await new Promise(resolve=>setTimeout(resolve,3000));data=await api("/api/bot/honor-changes?server="+server()+"&refresh=false&limit=1000");}}
+  honorRows=data.events||[];
+  const imported=data.history_import||{};
+  $("honorStatus").textContent=imported.warning?"Import historii: "+imported.warning:(data.scan?.warning?"Błąd skanu: "+data.scan.warning:(imported.running?"Import historii nadal trwa.": "Historia 7 dni: "+fmtHonor(honorRows.length)+" zmian. Zaimportowano z Empirenew: "+fmtHonor(imported.imported||0)+". Ostatni skan: "+(data.last_scan?new Date(data.last_scan*1000).toLocaleString("pl-PL"):"brak — uruchom odświeżenie.")));
   renderHonor();
  }catch(e){$("honorStatus").textContent="Nie udało się pobrać historii: "+e.message;}
- finally{if(btn){btn.disabled=false;btn.textContent="Skanuj honor teraz";}}
+ finally{if(btn){btn.disabled=false;btn.textContent="Odśwież honor";}}
 }
 $("honorRefresh").onclick=()=>loadHonorChanges(true);
 $("honorFilter").addEventListener("input",renderHonor);
