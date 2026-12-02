@@ -1823,7 +1823,7 @@ async def _run_honor_scan(key: str):
             paired_loss, paired_gain = set(), set()
             for amount in set(losses).intersection(gains):
                 for loss, gain in zip(losses[amount], gains[amount]):
-                    pair_key = f"{key}:{int(now)}:{amount}:{loss['player_key']}:{gain['player_key']}"
+                    pair_key = f"scan-pair:{key}:{int(now)}:{amount}:{loss['player_key']}:{gain['player_key']}"
                     for item in (loss, gain):
                         db.add(HonorChangeEvent(server=key, player_key=item["player_key"], player_name=item["name"],
                             alliance=item["alliance"], delta=item["delta"], before_honor=item["before"],
@@ -1833,7 +1833,7 @@ async def _run_honor_scan(key: str):
                 if item["player_key"] not in paired_loss and item["player_key"] not in paired_gain:
                     db.add(HonorChangeEvent(server=key, player_key=item["player_key"], player_name=item["name"],
                         alliance=item["alliance"], delta=item["delta"], before_honor=item["before"],
-                        after_honor=item["after"], observed_at=now, pair_key=""))
+                        after_honor=item["after"], observed_at=now, pair_key="scan"))
             # Keep only seven days of detailed events; snapshots remain as the comparison baseline.
             db.query(HonorChangeEvent).filter(
                 HonorChangeEvent.server == key,
