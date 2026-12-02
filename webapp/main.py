@@ -1620,7 +1620,9 @@ async def _e4k_complete_players():
             alliance_map[aid] = str(name)
     if not alliance_map:
         raise RuntimeError("hgh LT=11 returned no alliances")
-    players, semaphore = {}, asyncio.Semaphore(3)
+
+    players, semaphore = {}, asyncio.Semaphore(8)
+    progress = {"alliances_done": 0, "players_found": 0}
     async def fetch_alliance(aid, alliance_name):
         async with semaphore:
             payload = await _e4k_request("ain", {"AID": aid})
@@ -1644,14 +1646,26 @@ async def _e4k_complete_players():
                     "raw": raw})
             if not found:
                 raise RuntimeError(f"ain AID={aid}: no recognizable members")
-            await asyncio.sleep(0.12)
+            progress["alliances_done"] += 1
+            progress["players_found"] += len(found)
+            status = HONOR_SCAN_STATUS.get("E4K_PL1_BETA")
+            if status is not None:
+                status.update({"phase": "Pobieranie składów sojuszy",
+                    "alliances_done": progress["alliances_done"],
+                    "alliances_total": len(alliance_map),
+                    "players_scanned": progress["players_found"],
+                    "pages": alliance_pages})
             return found
+
     batches = await asyncio.gather(*(fetch_alliance(aid, name) for aid, name in alliance_map.items()))
     for batch in batches:
         for player in batch:
             if player["player_key"] in players:
                 raise RuntimeError(f"Player {player['player_key']} appears in multiple alliance rosters")
             players[player["player_key"]] = player
+
+    # hgh LT=1 supplies the authoritative honor values for ranked players;
+    # alliance rosters supply coverage for all members, including unranked players.
     ranked, rank_pages = await _e4k_highscore(1)
     for rank, pid, profile in ranked:
         if pid not in players:
@@ -1665,6 +1679,7 @@ async def _e4k_complete_players():
         else:
             players[pid]["rank"] = rank
             players[pid]["rank_raw"] = profile
+
     result = []
     for player in players.values():
         raw, ranked_profile = player["raw"], player.get("rank_raw", {})
