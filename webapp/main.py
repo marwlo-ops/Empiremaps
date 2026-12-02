@@ -1834,7 +1834,12 @@ async def _run_honor_scan(key: str):
                     db.add(HonorChangeEvent(server=key, player_key=item["player_key"], player_name=item["name"],
                         alliance=item["alliance"], delta=item["delta"], before_honor=item["before"],
                         after_honor=item["after"], observed_at=now, pair_key=""))
-            # Keep only seven days of detailed events; snapshots remain as the comparison baseline.\n            db.query(HonorChangeEvent).filter(HonorChangeEvent.server == key, HonorChangeEvent.observed_at < now - 7 * 86400).delete(synchronize_session=False)\n            db.commit()\n        HONOR_SCAN_STATUS[key] = {"running": False, "refreshed": True, "players_scanned": len(fetched),
+            # Keep only seven days of detailed events; snapshots remain as the comparison baseline.
+            db.query(HonorChangeEvent).filter(
+                HonorChangeEvent.server == key,
+                HonorChangeEvent.observed_at < now - 7 * 86400
+            ).delete(synchronize_session=False)
+            db.commit()\n        HONOR_SCAN_STATUS[key] = {"running": False, "refreshed": True, "players_scanned": len(fetched),
             "players_with_honor": len(normalized), "pages": pages, "alliances": alliance_count,
             "warning": None, "source": "Empire API: hgh + ain", "finished_at": datetime.now(timezone.utc).isoformat()}
     except Exception as exc:
