@@ -366,17 +366,39 @@ async def _scan_server_for_suggestions(server: str):
                 players[str(name).strip()] = str(alliance).strip()
         add_rows(rows)
         status.update({"pages_completed": 1, "total_pages": total_pages, "players_found": len(players)})
-        for page in range(2, total_pages + 1):
-            page_params = dict(scan_params)
-            page_params["page"] = page
-            payload = await bot_tracker_get("players", key, page_params)
-            page_rows, _ = unpack(payload)
-            add_rows(page_rows)
+        # Fetch the server index in parallel batches instead of one page every
+        # 1.2 seconds. This is the progress shown above the Dove selector and
+        # was the main reason the page sat at e.g. 65/200 for minutes.
+        semaphore = asyncio.Semaphore(8)
+        completed = 1
+        async def fetch_index_page(page):
+            async with semaphore:
+                page_params = dict(scan_params)
+                page_params["page"] = page
+                last_error = None
+                for attempt in range(3):
+                    try:
+                        payload = await bot_tracker_get("players", key, page_params)
+                        page_rows, _ = unpack(payload)
+                        if not page_rows:
+                            raise RuntimeError(f"Pusta strona indeksu graczy: {page}/{total_pages}")
+                        return page, page_rows
+                    except HTTPException as exc:
+                        last_error = exc
+                        if exc.status_code != 429 or attempt == 2:
+                            raise
+                        await asyncio.sleep(2 * (attempt + 1))
+                raise RuntimeError(f"Nie udało się pobrać strony {page}: {last_error}")
+        page_numbers = list(range(2, total_pages + 1))
+        for offset in range(0, len(page_numbers), 16):
+            batch = page_numbers[offset:offset + 16]
+            results = await asyncio.gather(*(fetch_index_page(page) for page in batch))
+            for page, page_rows in sorted(results, key=lambda item: item[0]):
+                add_rows(page_rows)
+                completed += 1
             alliances_progress = {v for v in players.values() if v and v.casefold() != "sans alliance"}
-            status.update({"pages_completed": page, "total_pages": total_pages,
+            status.update({"pages_completed": completed, "total_pages": total_pages,
                            "players_found": len(players), "alliances_found": len(alliances_progress)})
-            if page < total_pages:
-                await asyncio.sleep(1.2)
         alliances = sorted({v for v in players.values() if v and v.casefold() != "sans alliance"}, key=str.casefold)
         BOT_SUGGEST_CACHE[key] = {
             "loaded": time.time(), "players": sorted(players.keys(), key=str.casefold),
@@ -516,7 +538,7 @@ async def _load_bot_doves(server: str, page_limit: int, alliance: str, player: s
         all_rows = list(rows)
         status.update({"pages_completed": 1, "total_pages": total_pages, "players_scanned": len(all_rows)})
         page_numbers = list(range(2, total_pages + 1))
-        semaphore = asyncio.Semaphore(6)
+        semaphore = asyncio.Semaphore(8)
         async def fetch_and_unpack(page):
             async with semaphore:
                 payload = await fetch_page(page)
