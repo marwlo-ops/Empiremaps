@@ -177,12 +177,11 @@ async function health(){try{await api("/api/health");$("apiDot").classList.remov
 if($("logout"))$("logout").remove();
 showApp();
 const names={overview:"Przegląd",honor:"Historia honoru",player:"Gracze",alliance:"Sojusze",server:"Statystyki serwera",map:"Mapa i radar","movement-review":"Przegląd ruchów",ptaki:"Ptaki",mapa:"Mapa sojuszy",events:"Wydarzenia",print:"Drukuj PDF"};
-function go(view,syncHash=true){if(!names[view]||!$("view-"+view))view="overview";document.querySelectorAll(".view").forEach(x=>x.classList.remove("active"));$("view-"+view).classList.add("active");document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("crumb").textContent=names[view];$("sidebar").classList.remove("open");if(syncHash&&location.hash!=="#"+view)history.replaceState(null,"","#"+view);if(view==="map")refreshBotScanStatus();if(view==="events")loadCalendar("main");if(view==="honor")loadHonorChanges(false)}
+function go(view,syncHash=true){if(!names[view]||!$("view-"+view))view="overview";document.querySelectorAll(".view").forEach(x=>x.classList.remove("active"));$("view-"+view).classList.add("active");document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("crumb").textContent=names[view];$("sidebar").classList.remove("open");if(syncHash&&location.hash!=="#"+view)history.replaceState(null,"","#"+view);if(view==="map")refreshBotScanStatus();if(view==="events")loadCalendar("main");if(view==="honor")loadHonorChanges(false);if(view==="ptaki")loadBirds()}
 $("nav").onclick=e=>{const b=e.target.closest("button[data-view]");if(b)go(b.dataset.view)};
 document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
 $("mobileMenu").onclick=()=>$("sidebar").classList.toggle("open");
 window.addEventListener("hashchange",()=>go(location.hash.slice(1)||"overview",false));
-if(location.hash)go(location.hash.slice(1),false);
 const server=()=>encodeURIComponent($("server").value);
 function objectTable(obj){if(Array.isArray(obj))return tableFromArray(obj);if(!obj||typeof obj!=="object")return '<div class="notice">'+esc(obj)+'</div>';const rows=Object.entries(obj).filter(([k,v])=>v===null||["string","number","boolean"].includes(typeof v)).slice(0,35);return '<table class="data-table"><tbody>'+rows.map(([k,v])=>'<tr><th>'+esc(k.replaceAll("_"," "))+'</th><td>'+esc(v)+'</td></tr>').join("")+'</tbody></table>'}
 function tableFromArray(arr){if(!arr.length)return '<div class="notice">Brak zarejestrowanych danych.</div>';const keys=[...new Set(arr.slice(0,20).flatMap(o=>Object.keys(o||{})))].slice(0,7);return '<table class="data-table"><thead><tr>'+keys.map(k=>'<th>'+esc(k)+'</th>').join("")+'</tr></thead><tbody>'+arr.slice(0,100).map(o=>'<tr>'+keys.map(k=>'<td>'+esc(typeof o?.[k]==="object"?JSON.stringify(o[k]):o?.[k])+'</td>').join("")+'</tr>').join("")+'</tbody></table>'}
@@ -626,6 +625,8 @@ async function loadBirds(){
 $("birdsRefresh").onclick=loadBirds;
 $("birdsSort").addEventListener("change",renderBirds);
 document.querySelector('[data-view="ptaki"]')?.addEventListener("click",()=>{loadBirdAlliances();if(!birdsRows.length)loadBirds()});
+// Apply deep links only after all module state and helpers are initialized.
+if(location.hash)go(location.hash.slice(1),false);
 
 
 const pushStorageKey="empiremaps-push-endpoint";let pushEndpoint=localStorage.getItem(pushStorageKey)||"";
