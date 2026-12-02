@@ -1534,6 +1534,10 @@ async def _e4k_highscore(list_type: int):
             except (TypeError, ValueError):
                 continue
             profile = next((v for v in reversed(entry) if isinstance(v, dict)), None)
+            if profile is None and list_type == 11:
+                alliance_tuple = next((v for v in entry if isinstance(v, list) and len(v) >= 2), None)
+                if alliance_tuple:
+                    profile = {"AID": alliance_tuple[0], "AN": alliance_tuple[1]}
             pid = profile.get("OID", profile.get("PID", profile.get("ID", profile.get("AID")))) if profile else None
             if pid is not None:
                 parsed.append((rank, str(pid), profile))
