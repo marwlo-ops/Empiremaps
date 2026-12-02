@@ -1779,7 +1779,7 @@ async def _run_honor_history_import(key: str):
                     player_name=str(item.get("player") or "Nieznany gracz")[:100],
                     alliance=str(item.get("alliance_name") or "")[:120],
                     delta=delta, before_honor=int(before), after_honor=int(after),
-                    observed_at=observed, pair_key=""
+                    observed_at=observed, pair_key="import"
                 ))
                 imported += 1
                 if imported % 250 == 0:
@@ -1902,7 +1902,7 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
             HonorSnapshot.honor.desc(), HonorSnapshot.player_name.asc()).all()
         current_rows = [{"player": x.player_name, "alliance": x.alliance, "honor": x.honor,
                          "observed_at": x.observed_at} for x in current]
-        rows = [{"id": e.id, "player": e.player_name, "alliance": e.alliance, "delta": e.delta,
+        rows = [{"id": e.id, "player_key": e.player_key, "player": e.player_name, "alliance": e.alliance, "delta": e.delta,
                  "before": e.before_honor, "after": e.after_honor, "observed_at": e.observed_at,
                  "pair_key": e.pair_key or None} for e in events]
     paired = {}
