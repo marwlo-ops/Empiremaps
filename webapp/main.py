@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import create_engine, String, DateTime, Integer, Float, Text, select, text
+from sqlalchemy import create_engine, String, DateTime, Integer, Float, Text, select, text, func, case
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1852,28 +1852,6 @@ async def _run_honor_scan(key: str):
         HONOR_TASKS.pop(key, None)
 
 
-async def _honor_monitor_loop():
-    """Keep PL1 honor history current even when nobody opens the dashboard."""
-    key = "E4K_PL1_BETA"
-    while True:
-        try:
-            task = HONOR_TASKS.get(key)
-            if task is None or task.done():
-                HONOR_SCAN_STATUS[key] = {"running": True, "refreshed": False,
-                    "players_scanned": 0, "pages": 0, "warning": None,
-                    "source": "Automatyczny monitoring PL1 co 15 minut"}
-                HONOR_TASKS[key] = asyncio.create_task(_run_honor_scan(key))
-                await HONOR_TASKS[key]
-        except Exception:
-            logging.exception("Automatic PL1 honor monitor failed")
-        await asyncio.sleep(900)
-
-
-@app.on_event("startup")
-async def start_honor_monitor():
-    asyncio.create_task(_honor_monitor_loop())
-
-
 @app.get("/api/bot/honor-changes")
 async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False, limit: int = 500, user: User = Depends(current_user)):
     """Historia honoru z pełnych rosterów E4K; skan działa w tle."""
@@ -1905,6 +1883,16 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
         rows = [{"id": e.id, "player_key": e.player_key, "player": e.player_name, "alliance": e.alliance, "delta": e.delta,
                  "before": e.before_honor, "after": e.after_honor, "observed_at": e.observed_at,
                  "pair_key": e.pair_key or None} for e in events]
+        totals = db.query(
+            HonorChangeEvent.player_key,
+            func.coalesce(func.sum(case((HonorChangeEvent.delta > 0, HonorChangeEvent.delta), else_=0)), 0),
+            func.coalesce(func.sum(case((HonorChangeEvent.delta < 0, -HonorChangeEvent.delta), else_=0)), 0),
+            func.coalesce(func.sum(HonorChangeEvent.delta), 0),
+            func.count(HonorChangeEvent.id)
+        ).filter(
+            HonorChangeEvent.server == key,
+            HonorChangeEvent.observed_at >= cutoff
+        ).group_by(HonorChangeEvent.player_key).all()
     summaries = {}
     for player in current_rows:
         pid = str(player["player_key"])
@@ -1924,6 +1912,14 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
         if summary["last_change_at"] is None or float(event["observed_at"]) > summary["last_change_at"]:
             summary["last_change_at"] = float(event["observed_at"])
             summary["player"], summary["alliance"], summary["honor"] = event["player"], event["alliance"], event["after"]
+    for pid, gained, lost, net, count in totals:
+        summary = summaries.get(str(pid))
+        if summary is None:
+            continue
+        summary["gain_total"] = int(gained or 0)
+        summary["loss_total"] = int(lost or 0)
+        summary["net_total"] = int(net or 0)
+        summary["change_count"] = int(count or 0)
     paired = {}
     for row in rows:
         if row["pair_key"]:
