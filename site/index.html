@@ -79,6 +79,7 @@ html,body{width:100%;max-width:100%;overflow-x:hidden}.shell,.main,.content{min-
           </div>
           <div class="sub" style="margin-top:9px">Czas przy wpisie oznacza moment wykrycia zmiany przez monitoring. Przy skanie całego serwera wiele zmian może mieć tę samą godzinę — API rankingu nie podaje dokładnej chwili zdobycia lub utraty punktów.</div>
         </div>
+        <div class="panel" style="margin-bottom:16px"><div class="panel-title"><h2>🕒 Wszystkie zmiany — zyski i straty razem</h2><span class="sub">WEDŁUG WYBRANEGO SORTOWANIA</span></div><div class="result" id="honorAllResult"><div class="notice">Brak zmian w wybranym okresie.</div></div></div>
         <div class="panel" style="margin-bottom:16px"><div class="panel-title"><h2>📚 Historia wybranego gracza</h2></div><div class="result" id="honorPlayerHistory"><div class="notice">Wybierz gracza, aby zobaczyć jego zyski i straty.</div></div></div>
         <div class="panel" style="margin-bottom:16px"><div class="panel-title"><h2>📈 Kto zyskał honor</h2></div><div class="result" id="honorGainsResult"><div class="notice">Brak wzrostów honoru w wybranym okresie.</div></div></div>
         <div class="panel"><div class="panel-title"><h2>📉 Kto stracił honor</h2></div><div class="result" id="honorLossesResult"><div class="notice">Brak spadków honoru w wybranym okresie.</div></div></div>
@@ -541,13 +542,14 @@ function renderHonor(){
  const selected=$("honorPlayerSelect")?.value||"";
  const matches=x=>(!needle||(String(x.player||"")+" "+String(x.alliance||"")).toLocaleLowerCase("pl-PL").includes(needle))&&(!selected||String(x.player_key||"")===selected||String(x.player||"")===selected);
  const rows=honorSort(honorRows.filter(matches));
+ $("honorAllResult").innerHTML=rows.length?rows.map(card).join(""):'<div class="notice">Brak zmian w wybranym filtrze.</div>';
  const gains=rows.filter(x=>Number(x.delta)>0),losses=rows.filter(x=>Number(x.delta)<0);
  $("honorTracked").textContent=new Set(rows.map(x=>x.player)).size;
  $("honorGains").textContent=gains.length;
  $("honorLosses").textContent=losses.length;
  const byPair={};rows.forEach(x=>{if(x.pair_key)(byPair[x.pair_key]??=[]).push(x)});
  const card=x=>{
-  const partner=x.pair_key?(byPair[x.pair_key]||[]).find(y=>y.id!==x.id):null;
+  const partner=String(x.pair_key||"").startsWith("scan-pair:")?(byPair[x.pair_key]||[]).find(y=>y.id!==x.id):null;
   const pair=partner?'<div class="sub" style="margin-top:6px">Możliwa para tej samej zmiany: <b>'+esc(partner.player||"")+'</b> ('+(partner.delta>0?"+":"")+fmtHonor(partner.delta)+' pkt.) — to nie potwierdza, że punkty zostały bezpośrednio przekazane.</div>':'';
   return '<div class="notice" style="margin-bottom:8px"><div style="font-weight:800;font-size:1.04rem;color:'+(x.delta>0?'var(--green)':'var(--red)')+'">'+esc(x.player||"Nieznany gracz")+' · '+(x.delta>0?'+':'')+fmtHonor(x.delta)+' pkt.</div><div class="sub">'+esc(x.alliance||"Bez sojuszu")+' · wykryto: '+honorTime(x)+'</div><div style="margin-top:7px">Honor: <b>'+fmtHonor(x.before)+'</b> → <b>'+fmtHonor(x.after)+'</b></div>'+pair+'</div>';
  };
