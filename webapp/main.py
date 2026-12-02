@@ -1,24 +1,24 @@
-import os
 import asyncio
-import re
-import hmac
-import hashlib
 import base64
+import hashlib
+import hmac
 import json
-import time
 import logging
-from datetime import datetime, timezone, timedelta
+import os
+import re
+import time
+from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
-from fastapi import FastAPI, HTTPException, Depends, Header
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import create_engine, String, DateTime, Integer, Float, Text, select, text, func, case
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
+from sqlalchemy import DateTime, Float, Integer, String, Text, case, create_engine, func, select, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
@@ -47,7 +47,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(256))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 class BotPlayerIndex(Base):
     __tablename__ = "bot_player_index"
@@ -1176,8 +1176,6 @@ async def bot_radar_movements(
 
 
 # Read-only calendar port from the GGE Assistant bot. No Discord alerts or guild settings.
-from html.parser import HTMLParser
-
 CALENDAR_SOURCE_URL = "https://communityhub.goodgamestudios.com/newshube4k"
 CALENDAR_EVENTS = {
     "samurai invasion": {"name":"Samuraje","start":"11:00","end":"09:00"},
@@ -1958,8 +1956,6 @@ async def bot_calendar(view: str = "main", refresh: bool = False, user: User = D
 
 
 # Web Push: powiadomienia o fortecach i wyspach.
-from pydantic import BaseModel
-
 class PushSubscribeBody(BaseModel):
     subscription: dict
 class PushWatchBody(BaseModel):
