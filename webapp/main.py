@@ -1900,15 +1900,14 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
         latest = db.query(HonorSnapshot.observed_at).filter(HonorSnapshot.server == key).order_by(HonorSnapshot.observed_at.desc()).first()
         current = db.query(HonorSnapshot).filter(HonorSnapshot.server == key).order_by(
             HonorSnapshot.honor.desc(), HonorSnapshot.player_name.asc()).all()
-        current_rows = [{"player": x.player_name, "alliance": x.alliance, "honor": x.honor,
+        current_rows = [{"player_key": x.player_key, "player": x.player_name, "alliance": x.alliance, "honor": x.honor,
                          "observed_at": x.observed_at} for x in current]
         rows = [{"id": e.id, "player_key": e.player_key, "player": e.player_name, "alliance": e.alliance, "delta": e.delta,
                  "before": e.before_honor, "after": e.after_honor, "observed_at": e.observed_at,
                  "pair_key": e.pair_key or None} for e in events]
     summaries = {}
     for player in current_rows:
-        snapshot = next((x for x in current if x.player_name == player["player"]), None)
-        pid = str(snapshot.player_key) if snapshot else str(player["player"])
+        pid = str(player["player_key"])
         summaries[pid] = {"player_key": pid, "player": player["player"], "alliance": player["alliance"],
             "honor": player["honor"], "gain_total": 0, "loss_total": 0, "net_total": 0,
             "change_count": 0, "last_change_at": None}
