@@ -506,7 +506,7 @@ document.querySelectorAll("[data-calendar-view]").forEach(b=>b.onclick=()=>loadC
 $("calendarRefresh").onclick=()=>loadCalendar(calendarCurrentView,true);
 
 
-let honorRows=[],honorPairs=[];
+var honorRows=[],honorPairs=[];
 function fmtHonor(value){return Number(value||0).toLocaleString("pl-PL")}
 function renderHonor(){
  const needle=($("honorFilter").value||"").trim().toLocaleLowerCase("pl-PL");
