@@ -1853,7 +1853,7 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
     if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", server):
         raise HTTPException(400, "Nieprawidłowy serwer.")
     key = server.upper()
-    limit = max(50, min(int(limit), 1000))
+    limit = max(50, min(int(limit), 20000))
     importer = HONOR_HISTORY_IMPORT_TASKS.get(key)
     if importer is None:
         HONOR_HISTORY_IMPORT_STATUS[key] = {"running": True, "imported": 0, "source": "Empirenew history"}
