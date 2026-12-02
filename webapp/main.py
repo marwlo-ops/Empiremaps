@@ -474,116 +474,63 @@ async def bot_dove_alliances(server: str = "E4K_PL1_BETA", user: User = Depends(
             "message": "Lista sojuszy jest budowana z indeksu serwera."}
 
 async def _load_bot_doves(server: str, page_limit: int, alliance: str, player: str):
-    """Aktywne okresy ochrony Dove ze wszystkich sojuszy serwera."""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", server):
-        raise HTTPException(400, "Nieprawidłowy serwer.")
-    page_limit = max(1, min(int(page_limit), 200))
-    cache_key = server.upper()
-    # Pobieramy wyłącznie graczy z aktywną ochroną Dove, a nie cały serwer.
-    params = {
-        "limit": 100, "page": 1, "banFilter": 0,
-        "allianceFilter": -1, "protectionFilter": 1,
-        "inactiveFilter": -1, "kingdomFilter": 999,
-        "orderBy": "might_current", "orderType": "DESC",
-    }
-    def unpack(payload):
-        if isinstance(payload, list):
-            return payload, {}
-        if not isinstance(payload, dict):
-            return [], {}
-        rows = payload.get("players", payload.get("items", payload.get("data", [])))
-        if isinstance(rows, dict):
-            rows = rows.get("players", rows.get("items", rows.get("data", [])))
-        meta = payload.get("pagination", payload)
-        return (rows if isinstance(rows, list) else []), (meta if isinstance(meta, dict) else {})
+    """Aktywne ochrony Dove z tego samego kompletnego źródła E4K co Empirenew."""
+    key = server.upper()
+    status = BOT_DOVE_STATUS.setdefault(key, {})
+    status.update({"running": True, "pages_completed": 0, "total_pages": None, "players_scanned": 0, "error": None})
     try:
-        async def fetch_dove_page(page):
-            query = dict(params)
-            query["page"] = page
-            for attempt, delay in enumerate((0, 8, 18, 35)):
-                if delay:
-                    await asyncio.sleep(delay)
-                try:
-                    return await bot_tracker_get("players", server, query)
-                except HTTPException as exc:
-                    if exc.status_code != 429 or attempt == 3:
-                        raise
-            raise RuntimeError("Nie udało się pobrać strony ochron Dove.")
-        first = await fetch_dove_page(1)
-        rows, meta = unpack(first)
-        total_value = meta.get("total_pages", meta.get("totalPages", meta.get("last_page")))
-        if total_value is None:
-            total_count = meta.get("total_items_count", meta.get("total", meta.get("totalItemsCount")))
-            if total_count is not None:
-                total_value = max(1, (int(total_count) + 99) // 100)
-        total_pages = max(1, min(int(total_value or 1), page_limit))
-        all_rows = list(rows)
-        status = BOT_DOVE_STATUS.setdefault(cache_key, {})
-        status.update({"running": True, "pages_completed": 1, "total_pages": total_pages,
-                       "players_scanned": len(all_rows), "error": None})
-        for page in range(2, total_pages + 1):
-            payload = await fetch_dove_page(page)
-            page_rows, _ = unpack(payload)
-            all_rows.extend(page_rows)
-            status.update({"pages_completed": page, "total_pages": total_pages,
-                           "players_scanned": len(all_rows)})
-            if page < total_pages:
-                await asyncio.sleep(0.25)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(502, f"Nie udało się pobrać listy ochron Dove: {exc}")
-    now = datetime.now(timezone.utc)
-    items = []
-    all_alliances = set()
-    requested_alliance = alliance.strip()
-    for row in all_rows:
-        if not isinstance(row, dict):
-            continue
-        alliance_name = row.get("alliance_name") or row.get("alliance") or "Bez sojuszu"
-        if isinstance(alliance_name, dict):
-            alliance_name = alliance_name.get("name") or "Bez sojuszu"
-        alliance_name = str(alliance_name).strip() or "Bez sojuszu"
-        if alliance_name.casefold() not in ("bez sojuszu", "sans alliance"):
-            all_alliances.add(alliance_name)
-        until = row.get("peace_disabled_at")
-        if not until or str(until).lower() == "null":
-            continue
-        try:
-            end = datetime.fromisoformat(str(until).replace("Z", "+00:00"))
-            if end.tzinfo is None:
-                end = end.replace(tzinfo=timezone.utc)
-            end = end.astimezone(timezone.utc)
-        except (TypeError, ValueError):
-            continue
-        if end <= now:
-            continue
-        items.append({
-            "player": row.get("player_name") or row.get("name") or "—",
-            "alliance": alliance_name,
-            "player_id": row.get("player_id") or row.get("id"),
-            "peace_disabled_at": end.isoformat(),
-            "updated_at": row.get("updated_at"),
-            "might": row.get("might_current"),
-        })
-    all_alliances = sorted(all_alliances, key=str.casefold)
-    BOT_DOVE_CACHE[cache_key] = {"loaded": time.time(), "items": items,
-        "alliances": all_alliances, "scanned_players": len(all_rows), "generated_at": now.isoformat()}
-    BOT_DOVE_STATUS[cache_key] = {"running": False, "pages_completed": total_pages,
-        "total_pages": total_pages, "players_scanned": len(all_rows), "error": None,
-        "finished_at": now.isoformat()}
-    if requested_alliance:
-        wanted_alliance = requested_alliance.casefold()
-        items = [item for item in items if item["alliance"].casefold() == wanted_alliance]
-    if player.strip():
+        # Empirenew reads peace_disabled_at from the raw ain roster records.
+        fetched, pages, alliance_count = await _e4k_complete_players()
+        status.update({"pages_completed": pages, "total_pages": pages, "players_scanned": len(fetched)})
+        now = datetime.now(timezone.utc)
+        items, all_alliances = [], set()
+        for row in fetched:
+            alliance_name = str(row.get("alliance") or "Bez sojuszu").strip() or "Bez sojuszu"
+            if alliance_name.casefold() not in ("bez sojuszu", "sans alliance"):
+                all_alliances.add(alliance_name)
+            raw = row.get("raw") or {}
+            until = raw.get("peace_disabled_at") or raw.get("peaceDisabledAt")
+            if not until or str(until).lower() == "null":
+                continue
+            try:
+                end = datetime.fromisoformat(str(until).replace("Z", "+00:00"))
+                if end.tzinfo is None:
+                    end = end.replace(tzinfo=timezone.utc)
+                end = end.astimezone(timezone.utc)
+            except (TypeError, ValueError):
+                continue
+            if end <= now:
+                continue
+            items.append({
+                "player": row.get("name") or "—",
+                "alliance": alliance_name,
+                "player_id": row.get("player_key"),
+                "peace_disabled_at": end.isoformat(),
+                "updated_at": raw.get("updated_at"),
+                "might": raw.get("might_current", raw.get("MP", raw.get("P"))),
+            })
+        all_alliances = sorted(all_alliances, key=str.casefold)
+        wanted_alliance = alliance.strip().casefold()
         wanted_player = player.strip().casefold()
-        items = [item for item in items if wanted_player in item["player"].casefold()]
-    items.sort(key=lambda item: item["peace_disabled_at"])
-    return {"server": server.upper(), "items": items, "count": len(items),
-            "alliances": all_alliances, "pages_scanned": total_pages,
-            "pages_available": total_value or total_pages,
-            "scanned_players": len(all_rows), "cached": False, "generated_at": now.isoformat()}
-
+        if wanted_alliance:
+            items = [x for x in items if x["alliance"].casefold() == wanted_alliance]
+        if wanted_player:
+            items = [x for x in items if wanted_player in x["player"].casefold()]
+        items.sort(key=lambda x: x["peace_disabled_at"])
+        generated = now.isoformat()
+        BOT_DOVE_CACHE[key] = {"loaded": time.time(), "items": items, "alliances": all_alliances,
+            "scanned_players": len(fetched), "generated_at": generated}
+        BOT_DOVE_STATUS[key] = {"running": False, "pages_completed": pages, "total_pages": pages,
+            "players_scanned": len(fetched), "alliances_scanned": alliance_count, "error": None,
+            "finished_at": generated}
+        return {"server": key, "items": items, "count": len(items), "alliances": all_alliances,
+            "pages_scanned": pages, "scanned_players": len(fetched), "cached": False,
+            "generated_at": generated}
+    except Exception as exc:
+        BOT_DOVE_STATUS[key] = {"running": False, "error": str(exc)[:400],
+            "finished_at": datetime.now(timezone.utc).isoformat()}
+        logging.exception("E4K Dove scan failed for %s", key)
+        raise HTTPException(502, f"Nie udało się pobrać ochron Dove z API E4K: {str(exc)[:250]}") from exc
 
 
 BOT_DOVE_TASKS: dict[str, asyncio.Task] = {}
