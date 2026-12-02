@@ -596,7 +596,10 @@ async function loadHonorChanges(refresh=false){
  finally{if(btn){btn.disabled=false;btn.textContent="Odśwież honor";}}
 }
 $("honorRefresh").onclick=()=>loadHonorChanges(true);
-$("honorFilter").addEventListener("input",()=>{populateHonorPlayers();renderHonor();});\n$("honorSort").addEventListener("change",renderHonor);\n$("honorPlayerSelect").addEventListener("change",renderHonor);\n$("honorPlayerClear").onclick=()=>{$("honorPlayerSelect").value="";renderHonor();};
+$("honorFilter").addEventListener("input",()=>{populateHonorPlayers();renderHonor();});
+$("honorSort").addEventListener("change",renderHonor);
+$("honorPlayerSelect").addEventListener("change",renderHonor);
+$("honorPlayerClear").onclick=()=>{$("honorPlayerSelect").value="";renderHonor();};
 const targetRadarNumberIds=["targetLevelMin","targetLevelMax","targetMightMin","targetMightMax","targetDistanceMin","targetDistanceMax","targetHonorMin","targetHonorMax","targetGloryMin","targetGloryMax","targetLootMin","targetLootMax"];
 $("targetRadarRun").onclick=async()=>{
   const origin=$("targetOriginPlayer").value.trim(),btn=$("targetRadarRun"),out=$("targetRadarResult");
