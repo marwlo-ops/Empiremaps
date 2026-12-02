@@ -56,6 +56,30 @@ class BotPlayerIndex(Base):
     payload: Mapped[str] = mapped_column(Text)
     loaded_at: Mapped[float] = mapped_column(Float)
 
+class HonorSnapshot(Base):
+    __tablename__ = "honor_snapshots"
+    __table_args__ = {"schema": None} if DATABASE_URL.startswith("sqlite") else {"schema": "empiremaps"}
+    server: Mapped[str] = mapped_column(String(40), primary_key=True)
+    player_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    player_name: Mapped[str] = mapped_column(String(100))
+    alliance: Mapped[str] = mapped_column(String(120), default="")
+    honor: Mapped[int] = mapped_column(Integer)
+    observed_at: Mapped[float] = mapped_column(Float)
+
+class HonorChangeEvent(Base):
+    __tablename__ = "honor_change_events"
+    __table_args__ = {"schema": None} if DATABASE_URL.startswith("sqlite") else {"schema": "empiremaps"}
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    server: Mapped[str] = mapped_column(String(40), index=True)
+    player_key: Mapped[str] = mapped_column(String(100), index=True)
+    player_name: Mapped[str] = mapped_column(String(100))
+    alliance: Mapped[str] = mapped_column(String(120), default="")
+    delta: Mapped[int] = mapped_column(Integer)
+    before_honor: Mapped[int] = mapped_column(Integer)
+    after_honor: Mapped[int] = mapped_column(Integer)
+    observed_at: Mapped[float] = mapped_column(Float)
+    pair_key: Mapped[str] = mapped_column(String(100), default="")
+
 class PushSubscription(Base):
     __tablename__ = "push_subscriptions"
     __table_args__ = {"schema": None} if DATABASE_URL.startswith("sqlite") else {"schema": "empiremaps"}
@@ -1517,6 +1541,137 @@ async def bot_player_history(player_id: int, player: str = "", server: str = "E4
         "movements": rows(movements, "movements"),
         "partial": not bool(names) or not bool(alliances),
     }
+
+@app.get("/api/bot/honor-changes")
+async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False, limit: int = 500, user: User = Depends(current_user)):
+    """Porównuje kolejne odczyty honoru wszystkich graczy i zapisuje trwałą historię zmian."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", server):
+        raise HTTPException(400, "Nieprawidłowy serwer.")
+    key = server.upper()
+    limit = max(50, min(int(limit), 1000))
+    now = time.time()
+    scan_meta = {"refreshed": False, "players_scanned": 0, "pages": 0, "warning": None}
+
+    if refresh:
+        params = {"limit": 100, "page": 1, "banFilter": 0, "allianceFilter": -1,
+                  "protectionFilter": -1, "inactiveFilter": 1, "kingdomFilter": 999,
+                  "orderBy": "might_current", "orderType": "DESC"}
+        try:
+            first = await bot_tracker_get("players", key, params)
+            def unpack_honor(payload):
+                if isinstance(payload, list):
+                    return payload, {}
+                if not isinstance(payload, dict):
+                    return [], {}
+                rows = payload.get("players", payload.get("items", payload.get("data", [])))
+                if isinstance(rows, dict):
+                    rows = rows.get("players", rows.get("items", rows.get("data", [])))
+                meta = payload.get("pagination", payload)
+                return (rows if isinstance(rows, list) else []), (meta if isinstance(meta, dict) else {})
+            rows, meta = unpack_honor(first)
+            if not rows:
+                raise RuntimeError("API nie zwróciło listy graczy; poprzednie dane pozostawiono bez zmian.")
+            total = meta.get("total_pages", meta.get("totalPages", meta.get("last_page")))
+            if total is None:
+                count = meta.get("total_items_count", meta.get("total", meta.get("totalItemsCount")))
+                total = max(1, (int(count) + 99) // 100) if isinstance(count, (int, float)) else 1
+            pages = max(1, min(int(total or 1), 200))
+            all_rows = list(rows)
+            for page in range(2, pages + 1):
+                page_params = dict(params)
+                page_params["page"] = page
+                page_payload = await bot_tracker_get("players", key, page_params)
+                page_rows, _ = unpack_honor(page_payload)
+                if not page_rows:
+                    break
+                all_rows.extend(page_rows)
+                await asyncio.sleep(0.35)
+
+            normalized = {}
+            for item in all_rows:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("player_name") or item.get("name") or "").strip()
+                if not name:
+                    continue
+                raw_id = item.get("player_id") or item.get("id") or item.get("playerId")
+                player_key = str(raw_id or name.casefold())
+                try:
+                    honor = int(item.get("honor") or item.get("honor_current") or item.get("current_honor") or 0)
+                except (TypeError, ValueError):
+                    continue
+                alliance = item.get("alliance_name") or item.get("alliance") or ""
+                if isinstance(alliance, dict):
+                    alliance = alliance.get("name", "")
+                alliance = str(alliance or "").strip().strip("[]")
+                normalized[player_key] = {"name": name, "alliance": alliance, "honor": honor}
+
+            if not normalized:
+                raise RuntimeError("API nie zwróciło poprawnych rekordów honoru.")
+
+            with SessionLocal() as db:
+                previous = {row.player_key: row for row in db.query(HonorSnapshot).filter(HonorSnapshot.server == key).all()}
+                changes = []
+                for player_key, current in normalized.items():
+                    old = previous.get(player_key)
+                    if old:
+                        delta = current["honor"] - int(old.honor)
+                        if delta:
+                            changes.append({"player_key": player_key, **current, "delta": delta,
+                                            "before": int(old.honor), "after": current["honor"]})
+                    if old:
+                        old.player_name = current["name"]
+                        old.alliance = current["alliance"]
+                        old.honor = current["honor"]
+                        old.observed_at = now
+                    else:
+                        db.add(HonorSnapshot(server=key, player_key=player_key, player_name=current["name"],
+                                             alliance=current["alliance"], honor=current["honor"], observed_at=now))
+
+                losses, gains = {}, {}
+                for change in changes:
+                    bucket = gains if change["delta"] > 0 else losses
+                    bucket.setdefault(abs(change["delta"]), []).append(change)
+                paired_ids = set()
+                for amount in set(losses).intersection(gains):
+                    for loss, gain in zip(losses[amount], gains[amount]):
+                        pair_key = f"{key}:{int(now)}:{amount}:{loss['player_key']}:{gain['player_key']}"
+                        for change in (loss, gain):
+                            db.add(HonorChangeEvent(server=key, player_key=change["player_key"],
+                                player_name=change["name"], alliance=change["alliance"], delta=change["delta"],
+                                before_honor=change["before"], after_honor=change["after"], observed_at=now,
+                                pair_key=pair_key))
+                        paired_ids.add((loss["player_key"], gain["player_key"]))
+                paired_loss_keys = {x[0] for x in paired_ids}
+                paired_gain_keys = {x[1] for x in paired_ids}
+                for change in changes:
+                    if change["player_key"] in paired_loss_keys or change["player_key"] in paired_gain_keys:
+                        continue
+                    db.add(HonorChangeEvent(server=key, player_key=change["player_key"],
+                        player_name=change["name"], alliance=change["alliance"], delta=change["delta"],
+                        before_honor=change["before"], after_honor=change["after"], observed_at=now, pair_key=""))
+                db.commit()
+            scan_meta.update({"refreshed": True, "players_scanned": len(normalized), "pages": pages})
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logging.exception("Honor scan failed for %s", key)
+            scan_meta["warning"] = str(exc)[:300]
+
+    with SessionLocal() as db:
+        events = db.query(HonorChangeEvent).filter(HonorChangeEvent.server == key).order_by(HonorChangeEvent.observed_at.desc(), HonorChangeEvent.id.desc()).limit(limit).all()
+        snapshots_count = db.query(HonorSnapshot).filter(HonorSnapshot.server == key).count()
+        latest = db.query(HonorSnapshot.observed_at).filter(HonorSnapshot.server == key).order_by(HonorSnapshot.observed_at.desc()).first()
+        rows = [{"id": e.id, "player": e.player_name, "alliance": e.alliance, "delta": e.delta,
+                 "before": e.before_honor, "after": e.after_honor, "observed_at": e.observed_at,
+                 "pair_key": e.pair_key or None} for e in events]
+    paired = {}
+    for row in rows:
+        if row["pair_key"]:
+            paired.setdefault(row["pair_key"], []).append(row)
+    pairs = [items for items in paired.values() if len(items) == 2]
+    return {"server": key, "events": rows, "pairs": pairs, "players_tracked": snapshots_count,
+            "last_scan": latest[0] if latest else None, "scan": scan_meta}
 
 @app.get("/api/bot/calendar")
 async def bot_calendar(view: str = "main", refresh: bool = False, user: User = Depends(current_user)):
