@@ -86,7 +86,7 @@ class PushSubscription(Base):
     endpoint: Mapped[str] = mapped_column(Text, primary_key=True)
     subscription_json: Mapped[str] = mapped_column(Text)
     targets_json: Mapped[str] = mapped_column(Text, default="[]")
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 Base.metadata.create_all(engine)
 
@@ -143,7 +143,7 @@ def current_user() -> User:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "service": "Empiremaps Web API", "version": "0.1.0", "time": datetime.now(timezone.utc).isoformat()}
+    return {"ok": True, "service": "Empiremaps Web API", "version": "0.1.0", "time": datetime.now(UTC).isoformat()}
 
 @app.post("/api/auth/register")
 def register(body: Credentials, db: Session = Depends(get_db)):
@@ -320,7 +320,7 @@ async def _scan_server_for_suggestions(server: str):
     """Pobiera indeks nazw graczy/sojuszy z paginowanego API; bez zależności od Discorda."""
     key = server.upper()
     status = BOT_SCAN_STATUS.setdefault(key, {})
-    status.update({"running": True, "started_at": datetime.now(timezone.utc).isoformat(), "error": None, "pages_completed": 0, "total_pages": None, "players_found": 0, "alliances_found": 0})
+    status.update({"running": True, "started_at": datetime.now(UTC).isoformat(), "error": None, "pages_completed": 0, "total_pages": None, "players_found": 0, "alliances_found": 0})
     try:
         # Mirror the proven player-scan query used by the source bot.
         # Tracker returns pagination.total_pages; request the same 100 rows/page.
@@ -407,12 +407,12 @@ async def _scan_server_for_suggestions(server: str):
             "player_count": len(players), "page_count": total_pages,
         }
         save_persisted_bot_index(key, BOT_SUGGEST_CACHE[key])
-        status.update({"running": False, "finished_at": datetime.now(timezone.utc).isoformat(),
+        status.update({"running": False, "finished_at": datetime.now(UTC).isoformat(),
                        "players": len(players), "alliances": len(alliances), "pages": total_pages,
                        "pages_completed": total_pages, "total_pages": total_pages,
                        "players_found": len(players), "alliances_found": len(alliances), "error": None})
     except Exception as exc:
-        status.update({"running": False, "finished_at": datetime.now(timezone.utc).isoformat(),
+        status.update({"running": False, "finished_at": datetime.now(UTC).isoformat(),
                        "error": str(exc)[:300], "players_found": status.get("players_found", 0)})
     finally:
         BOT_SCAN_TASKS.pop(key, None)
@@ -555,7 +555,7 @@ async def _load_bot_doves(server: str, page_limit: int, alliance: str, player: s
                 all_rows.extend(page_rows)
                 status.update({"pages_completed": page, "total_pages": total_pages,
                                "players_scanned": len(all_rows)})
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         items, alliances = [], set()
         date_fields = ("peace_disabled_at", "peaceDisabledAt", "protection_until", "protectionUntil",
                        "protection_end", "protectionEnd", "dove_until", "doveUntil")
@@ -577,8 +577,8 @@ async def _load_bot_doves(server: str, page_limit: int, alliance: str, player: s
             try:
                 end = datetime.fromisoformat(str(until).replace("Z", "+00:00"))
                 if end.tzinfo is None:
-                    end = end.replace(tzinfo=timezone.utc)
-                end = end.astimezone(timezone.utc)
+                    end = end.replace(tzinfo=UTC)
+                end = end.astimezone(UTC)
             except (TypeError, ValueError):
                 continue
             if end <= now:
@@ -605,7 +605,7 @@ async def _load_bot_doves(server: str, page_limit: int, alliance: str, player: s
             "warning": warning, "generated_at": generated}
     except Exception as exc:
         BOT_DOVE_STATUS[key] = {"running": False, "error": str(exc)[:400],
-            "finished_at": datetime.now(timezone.utc).isoformat()}
+            "finished_at": datetime.now(UTC).isoformat()}
         logging.exception("GGE Tracker Dove scan failed for %s", key)
         raise HTTPException(502, f"Nie udało się pobrać ochron Dove: {str(exc)[:250]}") from exc
 
@@ -633,7 +633,7 @@ async def bot_doves(server: str = "E4K_PL1_BETA", page_limit: int = 200, allianc
                 await _load_bot_doves(key, page_limit, alliance, player)
             except Exception as exc:
                 BOT_DOVE_STATUS[key] = {"running": False, "error": str(exc)[:300],
-                                        "finished_at": datetime.now(timezone.utc).isoformat()}
+                                        "finished_at": datetime.now(UTC).isoformat()}
             finally:
                 BOT_DOVE_TASKS.pop(key, None)
         BOT_DOVE_STATUS[key] = {"running": True, "pages_completed": 0, "total_pages": None,
@@ -787,8 +787,8 @@ async def bot_storm_forts(
         try:
             parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
             if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            return parsed.astimezone(timezone.utc)
+                parsed = parsed.replace(tzinfo=UTC)
+            return parsed.astimezone(UTC)
         except (TypeError, ValueError):
             return None
 
@@ -811,7 +811,7 @@ async def bot_storm_forts(
                     break
         if available_dt is not None:
             fort["next_available_at"] = available_dt.isoformat().replace("+00:00", "Z")
-            fort["available_in_seconds"] = max(0, int((available_dt - datetime.now(timezone.utc)).total_seconds()))
+            fort["available_in_seconds"] = max(0, int((available_dt - datetime.now(UTC)).total_seconds()))
         else:
             fort["next_available_at"] = None
             fort["available_in_seconds"] = None
@@ -1213,7 +1213,7 @@ class _CalendarTextParser(HTMLParser):
 def _parse_calendar_html(html_text: str):
     parser = _CalendarTextParser()
     parser.feed(html_text)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     found, seen = [], set()
     current_key = None
     date_pattern = re.compile(r"(\d{2}[/.-]\d{2})[/.-]?\s*(?:-|à|to|au|–|—)\s*(\d{2}[/.-]\d{2})", re.I)
@@ -1229,8 +1229,8 @@ def _parse_calendar_html(html_text: str):
                 start_s = start_s.replace(".", "/").replace("-", "/")
                 end_s = end_s.replace(".", "/").replace("-", "/")
                 meta = CALENDAR_EVENTS[current_key]
-                start_dt = datetime.strptime(f"{start_s}/{now.year} {meta['start']}", "%d/%m/%Y %H:%M").replace(tzinfo=timezone.utc)
-                end_dt = datetime.strptime(f"{end_s}/{now.year} {meta['end']}", "%d/%m/%Y %H:%M").replace(tzinfo=timezone.utc)
+                start_dt = datetime.strptime(f"{start_s}/{now.year} {meta['start']}", "%d/%m/%Y %H:%M").replace(tzinfo=UTC)
+                end_dt = datetime.strptime(f"{end_s}/{now.year} {meta['end']}", "%d/%m/%Y %H:%M").replace(tzinfo=UTC)
                 if start_dt < now - timedelta(days=180):
                     start_dt = start_dt.replace(year=start_dt.year + 1)
                     end_dt = end_dt.replace(year=end_dt.year + 1)
@@ -1484,8 +1484,8 @@ async def bot_target_search(
                 try:
                     peace_dt = datetime.fromisoformat(str(peace_until).replace("Z", "+00:00"))
                     if peace_dt.tzinfo is None:
-                        peace_dt = peace_dt.replace(tzinfo=timezone.utc)
-                    has_protection = peace_dt > datetime.now(timezone.utc)
+                        peace_dt = peace_dt.replace(tzinfo=UTC)
+                    has_protection = peace_dt > datetime.now(UTC)
                 except (TypeError, ValueError):
                     has_protection = False
             wall_terms = ("repos", "deuil", "hospitalisé", "rest", "hospital", "mourning", "ruhe", "krankenhaus")
@@ -1784,15 +1784,15 @@ async def _run_honor_history_import(key: str):
                     db.commit()
                     status["imported"] = imported
             db.commit()
-        status.update({"running": False, "imported": imported, "finished_at": datetime.now(timezone.utc).isoformat()})
+        status.update({"running": False, "imported": imported, "finished_at": datetime.now(UTC).isoformat()})
     except Exception as exc:
         logging.exception("Honor history import failed for %s", key)
-        status.update({"running": False, "warning": str(exc)[:400], "finished_at": datetime.now(timezone.utc).isoformat()})
+        status.update({"running": False, "warning": str(exc)[:400], "finished_at": datetime.now(UTC).isoformat()})
 
 
 async def _run_honor_scan(key: str):
     status = {"running": True, "refreshed": False, "players_scanned": 0, "pages": 0,
-              "warning": None, "source": "Empire API: hgh + ain", "started_at": datetime.now(timezone.utc).isoformat()}
+              "warning": None, "source": "Empire API: hgh + ain", "started_at": datetime.now(UTC).isoformat()}
     HONOR_SCAN_STATUS[key] = status
     try:
         fetched, pages, alliance_count = await _e4k_complete_players()
@@ -1840,12 +1840,12 @@ async def _run_honor_scan(key: str):
             db.commit()
         HONOR_SCAN_STATUS[key] = {"running": False, "refreshed": True, "players_scanned": len(fetched),
             "players_with_honor": len(normalized), "pages": pages, "alliances": alliance_count,
-            "warning": None, "source": "Empire API: hgh + ain", "finished_at": datetime.now(timezone.utc).isoformat()}
+            "warning": None, "source": "Empire API: hgh + ain", "finished_at": datetime.now(UTC).isoformat()}
     except Exception as exc:
         logging.exception("E4K honor scan failed for %s", key)
         HONOR_SCAN_STATUS[key] = {"running": False, "refreshed": False, "players_scanned": 0,
             "pages": 0, "warning": str(exc)[:400], "source": "Empire API: hgh + ain",
-            "finished_at": datetime.now(timezone.utc).isoformat()}
+            "finished_at": datetime.now(UTC).isoformat()}
     finally:
         HONOR_TASKS.pop(key, None)
 
@@ -1937,7 +1937,7 @@ async def bot_calendar(view: str = "main", refresh: bool = False, user: User = D
     if view not in ("main", "future", "alliance"):
         raise HTTPException(400, "Nieprawidłowy widok kalendarza.")
     events = await _get_live_calendar(force=refresh)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     visible = []
     for event in events:
         start_dt = datetime.fromisoformat(event["start"])
@@ -1950,7 +1950,7 @@ async def bot_calendar(view: str = "main", refresh: bool = False, user: User = D
             continue
         visible.append(event)
     return {"view": view, "events": visible, "total": len(visible),
-            "updated_at": datetime.fromtimestamp(CALENDAR_CACHE["at"], timezone.utc).isoformat() if CALENDAR_CACHE["at"] else None,
+            "updated_at": datetime.fromtimestamp(CALENDAR_CACHE["at"], UTC).isoformat() if CALENDAR_CACHE["at"] else None,
             "source": CALENDAR_SOURCE_URL, "warning": CALENDAR_CACHE["last_error"]}
 
 
@@ -1988,7 +1988,7 @@ def push_subscribe(body: PushSubscribeBody):
         row = db.get(PushSubscription, endpoint)
         if row:
             row.subscription_json = json.dumps(sub)
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
         else:
             db.add(PushSubscription(endpoint=endpoint, subscription_json=json.dumps(sub), targets_json="[]"))
         db.commit()
@@ -2011,12 +2011,12 @@ def push_watch(body: PushWatchBody):
             raise HTTPException(404, "Najpierw włącz powiadomienia na tym urządzeniu.")
         items = json.loads(row.targets_json or "[]")
         target["server"] = str(target.get("server") or "E4K_PL1_BETA").upper()
-        target["added_at"] = datetime.now(timezone.utc).isoformat()
+        target["added_at"] = datetime.now(UTC).isoformat()
         target["notified_for"] = None
         items = [x for x in items if not (x.get("key") == target["key"] and x.get("server") == target["server"])]
         items.append(target)
         row.targets_json = json.dumps(items, ensure_ascii=False)
-        row.updated_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(UTC)
         db.commit()
     return {"ok": True, "items": items}
 
@@ -2027,7 +2027,7 @@ def push_unwatch(endpoint: str, key: str):
         if row:
             items = json.loads(row.targets_json or "[]")
             row.targets_json = json.dumps([x for x in items if x.get("key") != key], ensure_ascii=False)
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             db.commit()
     return {"ok": True}
 
@@ -2067,14 +2067,14 @@ def _push_unlock(kind, item):
         if captured:
             try:
                 start = datetime.fromisoformat(str(captured).replace("Z", "+00:00"))
-                if start.tzinfo is None: start = start.replace(tzinfo=timezone.utc)
+                if start.tzinfo is None: start = start.replace(tzinfo=UTC)
                 raw = (start + timedelta(hours=42 if int(item.get("isle_id") or 0) in (1,2,6) else 90)).isoformat()
             except Exception: pass
     if not raw: return None
     try:
         dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-        if dt.tzinfo is None: dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
+        if dt.tzinfo is None: dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
     except Exception: return None
 
 async def _push_monitor_loop():
@@ -2105,7 +2105,7 @@ async def _push_monitor_loop():
                 if not item: continue
                 unlock = _push_unlock(kind,item)
                 if not unlock: continue
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 seconds = (unlock-now).total_seconds()
                 marker = unlock.isoformat()
                 if -60 <= seconds <= 75 and target.get("notified_for") != marker:
@@ -2145,7 +2145,7 @@ async def _honor_monitor_loop():
                 HONOR_SCAN_STATUS[key] = {
                     "running": True, "refreshed": False, "players_scanned": 0,
                     "pages": 0, "warning": None, "source": "Empire API: hgh + ain",
-                    "started_at": datetime.now(timezone.utc).isoformat()
+                    "started_at": datetime.now(UTC).isoformat()
                 }
                 HONOR_TASKS[key] = asyncio.create_task(_run_honor_scan(key))
         except Exception:
