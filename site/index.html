@@ -166,7 +166,7 @@ html,body{width:100%;max-width:100%;overflow-x:hidden}.shell,.main,.content{min-
   </main>
 </div>
 <script>
-const $=id=>document.getElementById(id);let token="";
+const $=id=>document.getElementById(id);let token="";let birdsRows=[],birdsWarning="";
 const esc=v=>String(v??"—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,opts={}){const res=await fetch(path,{...opts,headers:{"Content-Type":"application/json",...(opts.headers||{})}});let data={};try{data=await res.json()}catch{}if(!res.ok)throw new Error(data.detail||"Wystąpił błąd połączenia.");return data}
 const DEFAULT_SERVER="E4K_PL1_BETA";
@@ -552,7 +552,6 @@ $("targetOriginPlayer").addEventListener("keydown",e=>{if(e.key==="Enter")$("tar
 attachSuggestions("targetOriginPlayer","players");
 attachSuggestions("targetAllianceFilter","alliances");
 
-let birdsRows=[],birdsWarning="";
 function renderBirds(){
   const direction=$("birdsSort").value==="desc"?-1:1;
   const rows=[...birdsRows].sort((a,b)=>direction*(Date.parse(a.peace_disabled_at)-Date.parse(b.peace_disabled_at)));
@@ -603,7 +602,6 @@ async function loadBirdAlliances(){
 }
 async function loadBirds(){
   const btn=$("birdsRefresh"),label=btn.textContent;btn.disabled=true;btn.textContent="Skan w tle…";
-  if($("birdsAlliance").options.length<=1) loadBirdAlliances();
   $("birdsResult").innerHTML='<div class="notice">Pobieram tylko graczy z aktywną ochroną Dove. Wyniki i postęp pojawią się automatycznie.</div>';
   try{
     const params=new URLSearchParams({server:$("server").value,alliance:$("birdsAlliance").value,player:$("birdsPlayer").value.trim()});
@@ -623,7 +621,7 @@ async function loadBirds(){
 }
 $("birdsRefresh").onclick=loadBirds;
 $("birdsSort").addEventListener("change",renderBirds);
-document.querySelector('[data-view="ptaki"]')?.addEventListener("click",()=>{loadBirdAlliances();if(!birdsRows.length)loadBirds()});
+document.querySelector('[data-view="ptaki"]')?.addEventListener("click",()=>{loadBirds()});
 // Apply deep links only after all module state and helpers are initialized.
 if(location.hash)go(location.hash.slice(1),false);
 
