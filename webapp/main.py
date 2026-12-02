@@ -1846,6 +1846,28 @@ async def _run_honor_scan(key: str):
         HONOR_TASKS.pop(key, None)
 
 
+async def _honor_monitor_loop():
+    """Keep PL1 honor history current even when nobody opens the dashboard."""
+    key = "E4K_PL1_BETA"
+    while True:
+        try:
+            task = HONOR_TASKS.get(key)
+            if task is None or task.done():
+                HONOR_SCAN_STATUS[key] = {"running": True, "refreshed": False,
+                    "players_scanned": 0, "pages": 0, "warning": None,
+                    "source": "Automatyczny monitoring PL1 co 15 minut"}
+                HONOR_TASKS[key] = asyncio.create_task(_run_honor_scan(key))
+                await HONOR_TASKS[key]
+        except Exception:
+            logging.exception("Automatic PL1 honor monitor failed")
+        await asyncio.sleep(900)
+
+
+@app.on_event("startup")
+async def start_honor_monitor():
+    asyncio.create_task(_honor_monitor_loop())
+
+
 @app.get("/api/bot/honor-changes")
 async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False, limit: int = 500, user: User = Depends(current_user)):
     """Historia honoru z pełnych rosterów E4K; skan działa w tle."""
