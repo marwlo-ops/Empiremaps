@@ -1756,6 +1756,10 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
             HonorChangeEvent.observed_at.desc(), HonorChangeEvent.id.desc()).limit(limit).all()
         tracked = db.query(HonorSnapshot).filter(HonorSnapshot.server == key).count()
         latest = db.query(HonorSnapshot.observed_at).filter(HonorSnapshot.server == key).order_by(HonorSnapshot.observed_at.desc()).first()
+        current = db.query(HonorSnapshot).filter(HonorSnapshot.server == key).order_by(
+            HonorSnapshot.honor.desc(), HonorSnapshot.player_name.asc()).all()
+        current_rows = [{"player": x.player_name, "alliance": x.alliance, "honor": x.honor,
+                         "observed_at": x.observed_at} for x in current]
         rows = [{"id": e.id, "player": e.player_name, "alliance": e.alliance, "delta": e.delta,
                  "before": e.before_honor, "after": e.after_honor, "observed_at": e.observed_at,
                  "pair_key": e.pair_key or None} for e in events]
@@ -1765,7 +1769,8 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
             paired.setdefault(row["pair_key"], []).append(row)
     scan = HONOR_SCAN_STATUS.get(key, {"running": False, "refreshed": False, "players_scanned": 0,
         "pages": 0, "warning": None, "source": "Empire API: hgh + ain"})
-    return {"server": key, "events": rows, "pairs": [v for v in paired.values() if len(v) == 2],
+    return {"server": key, "events": rows, "current_players": current_rows,
+            "pairs": [v for v in paired.values() if len(v) == 2],
             "players_tracked": tracked, "last_scan": latest[0] if latest else None, "scan": scan}
 
 
