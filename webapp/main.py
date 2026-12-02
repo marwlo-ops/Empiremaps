@@ -515,15 +515,24 @@ async def _load_bot_doves(server: str, page_limit: int, alliance: str, player: s
         total_pages = max(1, min(int(total_value or 1), page_limit))
         all_rows = list(rows)
         status.update({"pages_completed": 1, "total_pages": total_pages, "players_scanned": len(all_rows)})
-        for page in range(2, total_pages + 1):
-            payload = await fetch_page(page)
-            page_rows, _ = unpack(payload)
-            if not page_rows:
-                break
-            all_rows.extend(page_rows)
-            status.update({"pages_completed": page, "total_pages": total_pages, "players_scanned": len(all_rows)})
-            if page < total_pages:
-                await asyncio.sleep(0.25)
+        page_numbers = list(range(2, total_pages + 1))
+        semaphore = asyncio.Semaphore(6)
+        async def fetch_and_unpack(page):
+            async with semaphore:
+                payload = await fetch_page(page)
+                page_rows, page_meta = unpack(payload)
+                return page, page_rows, page_meta
+        # Fetch the paginated roster concurrently; the old sequential loop
+        # could take many minutes and the UI timed out before results appeared.
+        for offset in range(0, len(page_numbers), 18):
+            batch = page_numbers[offset:offset + 18]
+            results = await asyncio.gather(*(fetch_and_unpack(page) for page in batch))
+            for page, page_rows, _ in sorted(results, key=lambda x: x[0]):
+                if not page_rows:
+                    raise RuntimeError(f"GGE Tracker returned an empty player page {page}/{total_pages}")
+                all_rows.extend(page_rows)
+                status.update({"pages_completed": page, "total_pages": total_pages,
+                               "players_scanned": len(all_rows)})
         now = datetime.now(timezone.utc)
         items, alliances = [], set()
         date_fields = ("peace_disabled_at", "peaceDisabledAt", "protection_until", "protectionUntil",
@@ -1562,15 +1571,33 @@ async def _e4k_highscore(list_type: int):
         return rows, total
     first_rows, total = unpack(first_payload)
     profiles, seen = {}, {}
-    pages = 0
-    for start in range(1, total + 1, 6):
+    starts = list(range(7, total + 1, 6))
+    semaphore = asyncio.Semaphore(6)
+
+    async def get_block(start):
         frame = start + 2
-        if start == 1:
-            rows, page_total = first_rows, total
-        else:
-            rows, page_total = unpack(await _e4k_request("hgh", {"LT": list_type, "LID": 1, "SV": str(frame)}))
-        if page_total != total:
-            raise RuntimeError(f"hgh LT={list_type}: LR changed during scan ({total} -> {page_total})")
+        async with semaphore:
+            last_error = None
+            for attempt in range(3):
+                try:
+                    payload = await _e4k_request("hgh", {"LT": list_type, "LID": 1, "SV": str(frame)})
+                    rows, page_total = unpack(payload)
+                    if page_total != total:
+                        raise RuntimeError(f"hgh LT={list_type}: LR changed during scan ({total} -> {page_total})")
+                    return frame, rows
+                except Exception as exc:
+                    last_error = exc
+                    if attempt < 2:
+                        await asyncio.sleep(1.5 * (attempt + 1))
+            raise RuntimeError(f"hgh LT={list_type} SV={frame}: {last_error}")
+
+    blocks = [(3, first_rows)]
+    for offset in range(0, len(starts), 6):
+        batch = starts[offset:offset + 6]
+        blocks.extend(await asyncio.gather(*(get_block(start) for start in batch)))
+
+    pages = 0
+    for frame, rows in blocks:
         parsed = []
         for entry in rows:
             if not isinstance(entry, list) or len(entry) < 3:
@@ -1587,9 +1614,11 @@ async def _e4k_highscore(list_type: int):
             pid = profile.get("OID", profile.get("PID", profile.get("ID", profile.get("AID")))) if profile else None
             if pid is not None:
                 parsed.append((rank, str(pid), profile))
-        ranks = sorted(x[0] for x in parsed)
-        actual_start = max(1, min(frame - 2, total - 5))
-        expected = list(range(actual_start, min(total, actual_start + 5) + 1))
+        parsed.sort(key=lambda x: x[0])
+        actual_start = frame - 2
+        expected_end = min(total, actual_start + 5)
+        expected = list(range(actual_start, expected_end + 1))
+        ranks = [x[0] for x in parsed]
         if ranks != expected:
             raise RuntimeError(f"hgh LT={list_type}: incomplete SV={frame} block; got {ranks}, expected {expected}")
         for rank, pid, profile in parsed:
@@ -1599,99 +1628,38 @@ async def _e4k_highscore(list_type: int):
                 raise RuntimeError(f"hgh LT={list_type}: duplicate player ID {pid}")
             profiles[rank], seen[pid] = (pid, profile), rank
         pages += 1
-        if start + 6 <= total:
-            await asyncio.sleep(0.25)
     if len(profiles) != total:
         raise RuntimeError(f"hgh LT={list_type}: fetched {len(profiles)}/{total} ranks")
     return [(rank, pid, profile) for rank, (pid, profile) in sorted(profiles.items())], pages
 
 
 async def _e4k_complete_players():
-    alliance_rows, alliance_pages = await _e4k_highscore(11)
-    alliance_map = {}
-    for _, _, profile in alliance_rows:
-        aid = profile.get("AID", profile.get("OID", profile.get("ID")))
-        name = profile.get("N", profile.get("AN", profile.get("NAME", profile.get("PN", ""))))
-        try:
-            aid = int(aid)
-        except (TypeError, ValueError):
-            continue
-        if aid > 0 and name:
-            alliance_map[aid] = str(name)
-    if not alliance_map:
-        raise RuntimeError("hgh LT=11 returned no alliances")
-
-    players, semaphore = {}, asyncio.Semaphore(8)
-    progress = {"alliances_done": 0, "players_found": 0}
-    async def fetch_alliance(aid, alliance_name):
-        async with semaphore:
-            payload = await _e4k_request("ain", {"AID": aid})
-            content = payload.get("content") or {}
-            alliance = content.get("A") if isinstance(content.get("A"), dict) else content
-            members = alliance.get("M", alliance.get("ML", alliance.get("members", [])))
-            if isinstance(members, dict):
-                members = list(members.values())
-            if not isinstance(members, list) or not members:
-                raise RuntimeError(f"ain AID={aid}: empty member roster")
-            found = []
-            for raw in members:
-                if not isinstance(raw, dict):
-                    continue
-                pid = raw.get("OID", raw.get("PID", raw.get("ID")))
-                name = raw.get("N", raw.get("PN", raw.get("NAME", "")))
-                if pid is None or not name:
-                    continue
-                found.append({"player_key": str(pid), "name": str(name),
-                    "alliance": str(alliance.get("N", alliance.get("AN", alliance_name)) or alliance_name),
-                    "raw": raw})
-            if not found:
-                raise RuntimeError(f"ain AID={aid}: no recognizable members")
-            progress["alliances_done"] += 1
-            progress["players_found"] += len(found)
-            status = HONOR_SCAN_STATUS.get("E4K_PL1_BETA")
-            if status is not None:
-                status.update({"phase": "Pobieranie składów sojuszy",
-                    "alliances_done": progress["alliances_done"],
-                    "alliances_total": len(alliance_map),
-                    "players_scanned": progress["players_found"],
-                    "pages": alliance_pages})
-            return found
-
-    batches = await asyncio.gather(*(fetch_alliance(aid, name) for aid, name in alliance_map.items()))
-    for batch in batches:
-        for player in batch:
-            if player["player_key"] in players:
-                raise RuntimeError(f"Player {player['player_key']} appears in multiple alliance rosters")
-            players[player["player_key"]] = player
-
-    # hgh LT=1 supplies the authoritative honor values for ranked players;
-    # alliance rosters supply coverage for all members, including unranked players.
-    ranked, rank_pages = await _e4k_highscore(1)
-    for rank, pid, profile in ranked:
-        if pid not in players:
-            try:
-                aid = int(profile.get("AID", profile.get("allianceId", 0)) or 0)
-            except (TypeError, ValueError):
-                aid = 0
-            name = profile.get("N", profile.get("PN", profile.get("NAME", "")))
-            if aid == 0 and name:
-                players[pid] = {"player_key": pid, "name": str(name), "alliance": "", "raw": profile}
-        else:
-            players[pid]["rank"] = rank
-            players[pid]["rank_raw"] = profile
-
+    # The E4K highscore LT=1 response already contains the authoritative
+    # player ID, name, alliance and honor (OID/N/AN/H). Do not fan out to
+    # hundreds of ain alliance requests: one failing alliance previously
+    # aborted the entire server scan and left the database empty.
+    ranked, pages = await _e4k_highscore(1)
     result = []
-    for player in players.values():
-        raw, ranked_profile = player["raw"], player.get("rank_raw", {})
-        honor = next((v for v in (ranked_profile.get("H"), ranked_profile.get("HONOR"), ranked_profile.get("HONOUR"),
-                                  raw.get("H"), raw.get("HONOR"), raw.get("HONOUR")) if v is not None), None)
+    for rank, pid, profile in ranked:
+        name = profile.get("N") or profile.get("PN") or profile.get("NAME")
+        if not name:
+            continue
+        honor_value = profile.get("H", profile.get("HONOR", profile.get("HONOUR")))
         try:
-            honor = int(honor) if honor is not None and str(honor).strip() != "" else None
+            honor = int(honor_value) if honor_value is not None else None
         except (TypeError, ValueError):
             honor = None
-        result.append({"player_key": player["player_key"], "name": player["name"],
-            "alliance": player["alliance"], "honor": honor, "raw": raw})
-    return result, alliance_pages + rank_pages, len(alliance_map)
+        result.append({
+            "player_key": str(pid),
+            "name": str(name),
+            "alliance": str(profile.get("AN") or profile.get("alliance_name") or ""),
+            "honor": honor,
+            "rank": rank,
+            "raw": profile,
+        })
+    if len(result) < 50:
+        raise RuntimeError(f"hgh LT=1 returned too few player profiles: {len(result)}")
+    return result, pages, 0
 
 
 HONOR_TASKS: dict[str, asyncio.Task] = {}
