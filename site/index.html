@@ -23,6 +23,7 @@ html,body{width:100%;max-width:100%;overflow-x:hidden}.shell,.main,.content{min-
       <button data-view="player"><span class="sym">♟</span>Gracze</button>
       <button data-view="alliance"><span class="sym">♜</span>Sojusze</button>
       <button data-view="server"><span class="sym">▦</span>Statystyki serwera</button>
+      <button data-view="honor"><span class="sym">🏆</span>Historia honoru</button>
       <button data-view="map"><span class="sym">◈</span>Mapa i radar</button>
       <button data-view="movement-review"><span class="sym">⇄</span>Przegląd ruchów</button>
       <button data-view="alerts"><span class="sym">🔔</span>Powiadomienia</button>
@@ -54,6 +55,18 @@ html,body{width:100%;max-width:100%;overflow-x:hidden}.shell,.main,.content{min-
       <section class="view" id="view-player"><div class="welcome"><div><div class="eyebrow">INTELIGENCJA</div><h1>Wyszukiwarka graczy</h1><p>Wyszukaj profil gracza w wybranym świecie.</p></div></div><div class="panel"><div class="searchrow"><div class="autocomplete-field"><input class="field" id="playerName" placeholder="Nazwa gracza" autocomplete="off"><div class="suggestion-menu" id="suggest-box-playerName" hidden></div></div><button class="btn primary" id="playerSearch">Szukaj gracza</button></div><div class="result" id="playerResult"></div></div></section>
       <section class="view" id="view-alliance"><div class="welcome"><div><div class="eyebrow">INTELIGENCJA</div><h1>Sojusze</h1><p>Wyszukaj sojusz i sprawdź dostępne informacje.</p></div></div><div class="panel"><div class="searchrow"><div class="autocomplete-field"><input class="field" id="allianceName" placeholder="Nazwa sojuszu" autocomplete="off"><div class="suggestion-menu" id="suggest-box-allianceName" hidden></div></div><button class="btn primary" id="allianceSearch">Szukaj sojuszu</button></div><div class="result" id="allianceResult"></div></div></section>
       <section class="view" id="view-print"><div class="welcome"><div><div class="eyebrow">RAPORTY</div><h1>Drukuj PDF</h1><p>Wybierz krainy i rodzaje wysp, a następnie przygotuj listę do wydruku.</p></div></div><div class="panel" style="padding:0;overflow:hidden"><iframe title="Konfiguracja raportu PDF" src="https://marwlo-ops.github.io/Empirenew/drukuj.html" style="display:block;width:100%;height:calc(100vh - 220px);min-height:760px;border:0;background:#0b1422" loading="lazy"></iframe></div></section>
+      <section class="view" id="view-honor">
+        <div class="welcome"><div><div class="eyebrow">INTELIGENCJA • RANKINGI</div><h1>Historia honoru</h1><p>Zmiany honoru wszystkich graczy na wybranym serwerze.</p></div></div>
+        <div class="grid">
+          <div class="metric"><span class="micon">♟</span><b id="honorTracked">—</b><span>Gracze monitorowani</span></div>
+          <div class="metric"><span class="micon">📈</span><b id="honorGains">—</b><span>Wzrosty w ostatnim skanie</span></div>
+          <div class="metric"><span class="micon">📉</span><b id="honorLosses">—</b><span>Spadki w ostatnim skanie</span></div>
+          <div class="metric"><span class="micon">⇄</span><b id="honorPairs">—</b><span>Możliwe pary zmian</span></div>
+        </div>
+        <div class="panel" style="margin-bottom:16px"><div class="panel-title"><h2>Monitoring serwera</h2><button class="btn primary" id="honorRefresh">Skanuj honor teraz</button></div><div class="notice" id="honorStatus">Pierwszy skan zapisze wartości bazowe. Zmiany pojawią się przy kolejnym skanie.</div><div class="sub" style="margin-top:10px">Dane porównywane są z poprzednim odczytem API. Pierwszy skan nie tworzy fikcyjnych zmian.</div></div>
+        <div class="panel" style="margin-bottom:16px"><div class="panel-title"><h2>Możliwe pary — ta sama wartość straty i zysku</h2></div><div class="result" id="honorPairsResult"><div class="notice">Brak dopasowań.</div></div></div>
+        <div class="panel"><div class="panel-title"><h2>Historia zmian</h2><input class="field" id="honorFilter" placeholder="Filtruj po graczu lub sojuszu" style="max-width:320px"></div><div class="result" id="honorResult"><div class="notice">Wybierz „Skanuj honor teraz”, aby pobrać dane.</div></div></div>
+      </section>
       <section class="view" id="view-server"><div class="welcome"><div><div class="eyebrow">ANALITYKA ŚWIATA</div><h1>Statystyki serwera</h1><p>Globalne statystyki wybranego świata gry.</p></div></div><div class="panel"><div class="panel-title"><h2>Podsumowanie świata</h2><button class="btn primary" id="serverSearch">Odśwież dane</button></div><div class="result" id="serverResult"></div></div></section>
       <section class="view" id="view-map"><div class="welcome"><div><div class="eyebrow">TAKTYKA</div><h1>Mapa i radar</h1><p>Wyszukiwanie celów, analiza obiektów i podgląd ruchów serwera.</p></div></div>
         <div class="panel" style="margin-bottom:16px">
@@ -162,8 +175,8 @@ function showApp(){applyDefaultServer();$("authScreen")?.classList.add("hidden")
 async function health(){try{await api("/api/health");$("apiDot").classList.remove("off");$("apiStatus").textContent="Backend działa";}catch{$("apiDot").classList.add("off");$("apiStatus").textContent="Brak połączenia z backendem";}}
 if($("logout"))$("logout").remove();
 showApp();
-const names={overview:"Przegląd",player:"Gracze",alliance:"Sojusze",server:"Statystyki serwera",map:"Mapa i radar","movement-review":"Przegląd ruchów",ptaki:"Ptaki",mapa:"Mapa sojuszy",events:"Wydarzenia",print:"Drukuj PDF"};
-function go(view){document.querySelectorAll(".view").forEach(x=>x.classList.remove("active"));$("view-"+view).classList.add("active");document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("crumb").textContent=names[view];$("sidebar").classList.remove("open");if(view==="map")refreshBotScanStatus();if(view==="events")loadCalendar("main")}
+const names={overview:"Przegląd",honor:"Historia honoru",player:"Gracze",alliance:"Sojusze",server:"Statystyki serwera",map:"Mapa i radar","movement-review":"Przegląd ruchów",ptaki:"Ptaki",mapa:"Mapa sojuszy",events:"Wydarzenia",print:"Drukuj PDF"};
+function go(view){document.querySelectorAll(".view").forEach(x=>x.classList.remove("active"));$("view-"+view).classList.add("active");document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("crumb").textContent=names[view];$("sidebar").classList.remove("open");if(view==="map")refreshBotScanStatus();if(view==="events")loadCalendar("main");if(view==="honor")loadHonorChanges(false)}
 $("nav").onclick=e=>{const b=e.target.closest("button[data-view]");if(b)go(b.dataset.view)};
 document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
 $("mobileMenu").onclick=()=>$("sidebar").classList.toggle("open");
@@ -493,6 +506,28 @@ document.querySelectorAll("[data-calendar-view]").forEach(b=>b.onclick=()=>loadC
 $("calendarRefresh").onclick=()=>loadCalendar(calendarCurrentView,true);
 
 
+let honorRows=[],honorPairs=[];
+function fmtHonor(value){return Number(value||0).toLocaleString("pl-PL")}
+function renderHonor(){
+ const needle=($("honorFilter").value||"").trim().toLocaleLowerCase("pl-PL");
+ const rows=honorRows.filter(x=>!needle||(x.player+" "+x.alliance).toLocaleLowerCase("pl-PL").includes(needle));
+ $("honorGains").textContent=honorRows.filter(x=>x.delta>0).length;$("honorLosses").textContent=honorRows.filter(x=>x.delta<0).length;$("honorPairs").textContent=honorPairs.length;
+ $("honorResult").innerHTML=rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Gracz</th><th>Sojusz</th><th>Zmiana</th><th>Przed</th><th>Po</th><th>Data</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+esc(x.player)+'</td><td>'+esc(x.alliance||"—")+'</td><td style="font-weight:800;color:'+(x.delta>0?'var(--green)':'var(--red)')+'">'+(x.delta>0?'+':'')+fmtHonor(x.delta)+'</td><td>'+fmtHonor(x.before)+'</td><td>'+fmtHonor(x.after)+'</td><td>'+new Date(x.observed_at*1000).toLocaleString("pl-PL")+'</td></tr>').join("")+'</tbody></table></div>':'<div class="notice">Brak zmian pasujących do filtra.</div>';
+ $("honorPairsResult").innerHTML=honorPairs.length?honorPairs.map(pair=>'<div class="notice" style="margin-bottom:8px"><b style="color:var(--red)">'+esc(pair.find(x=>x.delta<0)?.player||"—")+'</b> stracił '+fmtHonor(Math.abs(pair[0].delta))+' honoru ⇄ <b style="color:var(--green)">'+esc(pair.find(x=>x.delta>0)?.player||"—")+'</b> zyskał '+fmtHonor(Math.abs(pair[0].delta))+'<div class="sub">Zgodność wartości w tym samym skanie — transfer niepotwierdzony</div></div>').join(""):'<div class="notice">Nie znaleziono par o identycznej wartości zmiany.</div>';
+}
+async function loadHonorChanges(refresh=false){
+ const btn=$("honorRefresh");if(btn){btn.disabled=true;btn.textContent=refresh?"Skanowanie…":"Odświeżanie…";}
+ $("honorStatus").textContent=refresh?"Pobieranie rankingu i porównywanie honoru graczy…":"Pobieranie zapisanej historii…";
+ try{
+  const data=await api("/api/bot/honor-changes?server="+server()+"&refresh="+(refresh?"true":"false")+"&limit=1000");
+  honorRows=data.events||[];honorPairs=data.pairs||[];$("honorTracked").textContent=fmtHonor(data.players_tracked||0);
+  $("honorStatus").textContent=data.scan?.warning?"Błąd skanu: "+data.scan.warning:(data.scan?.refreshed?"Skan zakończony. Gracze: "+fmtHonor(data.scan.players_scanned)+", stron: "+data.scan.pages+".":"Ostatni zapis: "+(data.last_scan?new Date(data.last_scan*1000).toLocaleString("pl-PL"):"brak — uruchom pierwszy skan."));
+  renderHonor();
+ }catch(e){$("honorStatus").textContent="Nie udało się pobrać historii: "+e.message;}
+ finally{if(btn){btn.disabled=false;btn.textContent="Skanuj honor teraz";}}
+}
+$("honorRefresh").onclick=()=>loadHonorChanges(true);
+$("honorFilter").addEventListener("input",renderHonor);
 const targetRadarNumberIds=["targetLevelMin","targetLevelMax","targetMightMin","targetMightMax","targetDistanceMin","targetDistanceMax","targetHonorMin","targetHonorMax","targetGloryMin","targetGloryMax","targetLootMin","targetLootMax"];
 $("targetRadarRun").onclick=async()=>{
   const origin=$("targetOriginPlayer").value.trim(),btn=$("targetRadarRun"),out=$("targetRadarResult");
@@ -631,7 +666,7 @@ installButton.onclick=async()=>{
  "EMPIREMAPS | Panel dowódcy":"EMPIREMAPS | Commander panel",
  "CENTRUM DOWODZENIA":"COMMAND CENTER","Przegląd":"Overview","Gracze":"Players","Sojusze":"Alliances",
  "Drukuj PDF":"Print PDF","Statystyki serwera":"Server statistics","Mapa i radar":"Map & radar",
- "Przegląd ruchów":"Movement overview","Powiadomienia":"Notifications","Ptaki":"Doves","Mapa sojuszy":"Alliance map","Wydarzenia":"Events",
+ "Przegląd ruchów":"Movement overview","Powiadomienia":"Notifications","Ptaki":"Doves","Mapa sojuszy":"Alliance map","Historia honoru":"Honor history","Wydarzenia":"Events",
  "Discord nie jest wymagany do logowania ani korzystania z panelu.":"Discord is not required to log in or use the dashboard.",
  "Nieoficjalny projekt społeczności.":"Unofficial community project.","Zainstaluj aplikację":"Install app",
  "WITAJ W SWOIM IMPERIUM":"WELCOME TO YOUR EMPIRE","Panel dowódcy":"Commander dashboard",
