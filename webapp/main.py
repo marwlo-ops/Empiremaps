@@ -1684,8 +1684,112 @@ async def _e4k_complete_players():
     return result, pages, 0
 
 
+
 HONOR_TASKS: dict[str, asyncio.Task] = {}
 HONOR_SCAN_STATUS: dict[str, dict] = {}
+HONOR_HISTORY_IMPORT_TASKS: dict[str, asyncio.Task] = {}
+HONOR_HISTORY_IMPORT_STATUS: dict[str, dict] = {}
+EMPIRENEW_HONOR_HISTORY_URL = "https://raw.githubusercontent.com/marwlo-ops/Empirenew/main/data/server-intel-history.json"
+
+
+async def _iter_json_array_from_stream(url: str, array_key: str):
+    """Stream one top-level JSON array without downloading the huge players section."""
+    decoder = json.JSONDecoder()
+    buffer = ""
+    found = False
+    async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=20.0), follow_redirects=True) as client:
+        async with client.stream("GET", url, headers={"Accept": "application/json"}) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_text():
+                buffer += chunk
+                if not found:
+                    marker = json.dumps(array_key) + ":"
+                    pos = buffer.find(marker)
+                    if pos < 0:
+                        if len(buffer) > 1024 * 1024:
+                            buffer = buffer[-4096:]
+                        continue
+                    start = buffer.find("[", pos + len(marker))
+                    if start < 0:
+                        continue
+                    buffer = buffer[start + 1:]
+                    found = True
+                while True:
+                    buffer = buffer.lstrip()
+                    if buffer.startswith(","):
+                        buffer = buffer[1:]
+                        continue
+                    if buffer.startswith("]"):
+                        return
+                    if not buffer:
+                        break
+                    try:
+                        item, end = decoder.raw_decode(buffer)
+                    except json.JSONDecodeError:
+                        break
+                    yield item
+                    buffer = buffer[end:]
+            if not found:
+                raise RuntimeError(f"Nie znaleziono tablicy {array_key} w historii Empirenew")
+
+
+def _parse_history_timestamp(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+async def _run_honor_history_import(key: str):
+    status = {"running": True, "imported": 0, "source": "Empirenew server-intel-history.json", "warning": None}
+    HONOR_HISTORY_IMPORT_STATUS[key] = status
+    cutoff = time.time() - 7 * 86400
+    try:
+        imported = 0
+        with SessionLocal() as db:
+            async for item in _iter_json_array_from_stream(EMPIRENEW_HONOR_HISTORY_URL, "events"):
+                if not isinstance(item, dict) or item.get("kind") != "honor_delta":
+                    continue
+                observed = _parse_history_timestamp(item.get("detected_at"))
+                if observed is None:
+                    continue
+                # Source history is newest-first; stop once the seven-day window is crossed.
+                if observed < cutoff:
+                    break
+                pid = str(item.get("player_id") or "")
+                delta = int(item.get("delta") or 0)
+                before = item.get("previous_value")
+                after = item.get("current_value")
+                if not pid or not delta or before is None or after is None:
+                    continue
+                exists = db.query(HonorChangeEvent.id).filter(
+                    HonorChangeEvent.server == key,
+                    HonorChangeEvent.player_key == pid,
+                    HonorChangeEvent.observed_at == observed,
+                    HonorChangeEvent.delta == delta,
+                    HonorChangeEvent.before_honor == int(before),
+                    HonorChangeEvent.after_honor == int(after)
+                ).first()
+                if exists:
+                    continue
+                db.add(HonorChangeEvent(
+                    server=key, player_key=pid,
+                    player_name=str(item.get("player") or "Nieznany gracz")[:100],
+                    alliance=str(item.get("alliance_name") or "")[:120],
+                    delta=delta, before_honor=int(before), after_honor=int(after),
+                    observed_at=observed, pair_key=""
+                ))
+                imported += 1
+                if imported % 250 == 0:
+                    db.commit()
+                    status["imported"] = imported
+            db.commit()
+        status.update({"running": False, "imported": imported, "finished_at": datetime.now(timezone.utc).isoformat()})
+    except Exception as exc:
+        logging.exception("Honor history import failed for %s", key)
+        status.update({"running": False, "warning": str(exc)[:400], "finished_at": datetime.now(timezone.utc).isoformat()})
 
 
 async def _run_honor_scan(key: str):
@@ -1750,14 +1854,20 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
         raise HTTPException(400, "Nieprawidłowy serwer.")
     key = server.upper()
     limit = max(50, min(int(limit), 1000))
+    importer = HONOR_HISTORY_IMPORT_TASKS.get(key)
+    if importer is None:
+        HONOR_HISTORY_IMPORT_STATUS[key] = {"running": True, "imported": 0, "source": "Empirenew history"}
+        HONOR_HISTORY_IMPORT_TASKS[key] = asyncio.create_task(_run_honor_history_import(key))
     if refresh:
         task = HONOR_TASKS.get(key)
         if task is None or task.done():
             HONOR_SCAN_STATUS[key] = {"running": True, "refreshed": False, "players_scanned": 0,
                 "pages": 0, "warning": None, "source": "Empire API: hgh + ain"}
             HONOR_TASKS[key] = asyncio.create_task(_run_honor_scan(key))
+    cutoff = time.time() - 7 * 86400
     with SessionLocal() as db:
-        events = db.query(HonorChangeEvent).filter(HonorChangeEvent.server == key).order_by(
+        events = db.query(HonorChangeEvent).filter(
+            HonorChangeEvent.server == key, HonorChangeEvent.observed_at >= cutoff).order_by(
             HonorChangeEvent.observed_at.desc(), HonorChangeEvent.id.desc()).limit(limit).all()
         tracked = db.query(HonorSnapshot).filter(HonorSnapshot.server == key).count()
         latest = db.query(HonorSnapshot.observed_at).filter(HonorSnapshot.server == key).order_by(HonorSnapshot.observed_at.desc()).first()
@@ -1774,9 +1884,11 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
             paired.setdefault(row["pair_key"], []).append(row)
     scan = HONOR_SCAN_STATUS.get(key, {"running": False, "refreshed": False, "players_scanned": 0,
         "pages": 0, "warning": None, "source": "Empire API: hgh + ain"})
+    history_import = HONOR_HISTORY_IMPORT_STATUS.get(key, {"running": False, "imported": 0})
     return {"server": key, "events": rows, "current_players": current_rows,
             "pairs": [v for v in paired.values() if len(v) == 2],
-            "players_tracked": tracked, "last_scan": latest[0] if latest else None, "scan": scan}
+            "players_tracked": tracked, "last_scan": latest[0] if latest else None,
+            "scan": scan, "history_import": history_import, "history_window_days": 7}
 
 
 @app.get("/api/bot/calendar")
