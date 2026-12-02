@@ -1905,6 +1905,26 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
         rows = [{"id": e.id, "player_key": e.player_key, "player": e.player_name, "alliance": e.alliance, "delta": e.delta,
                  "before": e.before_honor, "after": e.after_honor, "observed_at": e.observed_at,
                  "pair_key": e.pair_key or None} for e in events]
+    summaries = {}
+    for player in current_rows:
+        snapshot = next((x for x in current if x.player_name == player["player"]), None)
+        pid = str(snapshot.player_key) if snapshot else str(player["player"])
+        summaries[pid] = {"player_key": pid, "player": player["player"], "alliance": player["alliance"],
+            "honor": player["honor"], "gain_total": 0, "loss_total": 0, "net_total": 0,
+            "change_count": 0, "last_change_at": None}
+    for event in rows:
+        pid = str(event["player_key"])
+        summary = summaries.setdefault(pid, {"player_key": pid, "player": event["player"], "alliance": event["alliance"],
+            "honor": event["after"], "gain_total": 0, "loss_total": 0, "net_total": 0,
+            "change_count": 0, "last_change_at": None})
+        delta = int(event["delta"])
+        summary["gain_total"] += max(delta, 0)
+        summary["loss_total"] += abs(min(delta, 0))
+        summary["net_total"] += delta
+        summary["change_count"] += 1
+        if summary["last_change_at"] is None or float(event["observed_at"]) > summary["last_change_at"]:
+            summary["last_change_at"] = float(event["observed_at"])
+            summary["player"], summary["alliance"], summary["honor"] = event["player"], event["alliance"], event["after"]
     paired = {}
     for row in rows:
         if row["pair_key"]:
@@ -1913,6 +1933,7 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
         "pages": 0, "warning": None, "source": "Empire API: hgh + ain"})
     history_import = HONOR_HISTORY_IMPORT_STATUS.get(key, {"running": False, "imported": 0})
     return {"server": key, "events": rows, "current_players": current_rows,
+            "player_summaries": sorted(summaries.values(), key=lambda x: x["player"].casefold()),
             "pairs": [v for v in paired.values() if len(v) == 2],
             "players_tracked": tracked, "last_scan": latest[0] if latest else None,
             "scan": scan, "history_import": history_import, "history_window_days": 7}
