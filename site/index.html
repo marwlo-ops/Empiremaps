@@ -514,19 +514,19 @@ function renderHonor(){
  const needle=($("honorFilter").value||"").trim().toLocaleLowerCase("pl-PL");
  const matches=x=>!needle||(x.player+" "+x.alliance).toLocaleLowerCase("pl-PL").includes(needle);
  const rows=honorRows.filter(matches);
- $("honorGains").textContent=honorRows.filter(x=>x.delta>0).length;$("honorLosses").textContent=honorRows.filter(x=>x.delta<0).length;$("honorPairs").textContent=honorPairs.length;
+ $("honorTracked").textContent=new Set(honorRows.map(x=>x.player)).size;$("honorGains").textContent=honorRows.filter(x=>x.delta>0).length;$("honorLosses").textContent=honorRows.filter(x=>x.delta<0).length;$("honorPairs").textContent=honorPairs.length;
 
  $("honorResult").innerHTML=rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Gracz</th><th>Sojusz</th><th>Zmiana</th><th>Przed</th><th>Po</th><th>Data</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+esc(x.player)+'</td><td>'+esc(x.alliance||"—")+'</td><td style="font-weight:800;color:'+(x.delta>0?'var(--green)':'var(--red)')+'">'+(x.delta>0?'+':'')+fmtHonor(x.delta)+'</td><td>'+fmtHonor(x.before)+'</td><td>'+fmtHonor(x.after)+'</td><td>'+new Date(x.observed_at*1000).toLocaleString("pl-PL")+'</td></tr>').join("")+'</tbody></table></div>':'<div class="notice">Brak zmian pasujących do filtra.</div>';
  $("honorPairsResult").innerHTML=honorPairs.length?honorPairs.map(pair=>'<div class="notice" style="margin-bottom:8px"><b style="color:var(--red)">'+esc(pair.find(x=>x.delta<0)?.player||"—")+'</b> stracił '+fmtHonor(Math.abs(pair[0].delta))+' honoru ⇄ <b style="color:var(--green)">'+esc(pair.find(x=>x.delta>0)?.player||"—")+'</b> zyskał '+fmtHonor(Math.abs(pair[0].delta))+'<div class="sub">Zgodność wartości w tym samym skanie — transfer niepotwierdzony</div></div>').join(""):'<div class="notice">Nie znaleziono par o identycznej wartości zmiany.</div>';
 }
 async function loadHonorChanges(refresh=false){
  const btn=$("honorRefresh");if(btn){btn.disabled=true;btn.textContent=refresh?"Skanowanie…":"Odświeżanie…";}
- $("honorStatus").textContent=refresh?"Pobieranie rankingu i porównywanie honoru graczy…":"Pobieranie zapisanej historii…";
+ $("honorStatus").textContent=refresh?"Porównywanie honoru z poprzednim pomiarem — wykrywanie zmian…":"Pobieranie zapisanej historii…";
  try{
   let data=await api("/api/bot/honor-changes?server="+server()+"&refresh="+(refresh?"true":"false")+"&limit=1000");
   if(refresh&&data.scan?.running){for(let attempt=0;attempt<120&&data.scan?.running;attempt++){const done=Number(data.scan.players_scanned||0);$("honorStatus").textContent="Skan honoru trwa w tle… dotychczas: "+fmtHonor(done)+" graczy.";await new Promise(resolve=>setTimeout(resolve,5000));data=await api("/api/bot/honor-changes?server="+server()+"&refresh=false&limit=1000");}}
   honorRows=data.events||[];honorPairs=data.pairs||[];
-  $("honorStatus").textContent=data.scan?.warning?"Błąd skanu: "+data.scan.warning:(data.scan?.refreshed?"Skan zakończony. Gracze: "+fmtHonor(data.scan.players_scanned)+", stron: "+data.scan.pages+".":"Ostatni zapis: "+(data.last_scan?new Date(data.last_scan*1000).toLocaleString("pl-PL"):"brak — uruchom pierwszy skan."));
+  $("honorStatus").textContent=data.scan?.warning?"Błąd skanu: "+data.scan.warning:(data.scan?.refreshed?"Skan zakończony. Sprawdzono graczy: "+fmtHonor(data.scan.players_scanned)+", stron: "+data.scan.pages+".":"Ostatni zapis: "+(data.last_scan?new Date(data.last_scan*1000).toLocaleString("pl-PL"):"brak — uruchom pierwszy skan."));
   renderHonor();
  }catch(e){$("honorStatus").textContent="Nie udało się pobrać historii: "+e.message;}
  finally{if(btn){btn.disabled=false;btn.textContent="Skanuj honor teraz";}}
