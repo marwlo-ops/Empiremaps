@@ -525,12 +525,12 @@ async function loadHonorChanges(refresh=false){
  const btn=$("honorRefresh");if(btn){btn.disabled=true;btn.textContent=refresh?"Skanowanie…":"Odświeżanie…";}
  $("honorStatus").textContent=refresh?"Pobieranie aktualnego rankingu i porównywanie zmian…":"Wczytywanie historii honoru z ostatnich 7 dni…";
  try{
-  let data=await api("/api/bot/honor-changes?server="+server()+"&refresh="+(refresh?"true":"false")+"&limit=1000");
+  let data=await api("/api/bot/honor-changes?server="+server()+"&refresh="+(refresh?"true":"false")+"&limit=5000");
   if(refresh&&data.scan?.running){for(let attempt=0;attempt<120&&data.scan?.running;attempt++){const done=Number(data.scan.players_scanned||0);$("honorStatus").textContent="Skan całego PL1 trwa… sprawdzono: "+fmtHonor(done)+" graczy.";await new Promise(resolve=>setTimeout(resolve,5000));data=await api("/api/bot/honor-changes?server="+server()+"&refresh=false&limit=1000");}}
   if(data.history_import?.running){for(let attempt=0;attempt<60&&data.history_import?.running;attempt++){ $("honorStatus").textContent="Uzupełniam historyczne zmiany honoru z Empirenew… dodano: "+fmtHonor(data.history_import.imported||0)+".";await new Promise(resolve=>setTimeout(resolve,3000));data=await api("/api/bot/honor-changes?server="+server()+"&refresh=false&limit=1000");}}
   honorRows=data.events||[];
   const imported=data.history_import||{};
-  $("honorStatus").textContent=imported.warning?"Import historii: "+imported.warning:(data.scan?.warning?"Błąd skanu: "+data.scan.warning:(imported.running?"Import historii nadal trwa.": "Historia 7 dni: "+fmtHonor(honorRows.length)+" zmian. Zaimportowano z Empirenew: "+fmtHonor(imported.imported||0)+". Ostatni skan: "+(data.last_scan?new Date(data.last_scan*1000).toLocaleString("pl-PL"):"brak — uruchom odświeżenie.")));
+  $("honorStatus").textContent=imported.warning?"Import historii: "+imported.warning:(data.scan?.warning?"Błąd skanu: "+data.scan.warning:(imported.running?"Import historii nadal trwa.": "Historia 7 dni: "+fmtHonor(honorRows.length)+" zmian. Import Empirenew: "+fmtHonor(imported.imported||0)+". Monitoring automatyczny co 15 min. Ostatni skan: "+(data.last_scan?new Date(data.last_scan*1000).toLocaleString("pl-PL"):"brak — uruchom odświeżenie.")));
   renderHonor();
  }catch(e){$("honorStatus").textContent="Nie udało się pobrać historii: "+e.message;}
  finally{if(btn){btn.disabled=false;btn.textContent="Odśwież honor";}}
