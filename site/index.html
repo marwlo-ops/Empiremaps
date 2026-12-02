@@ -519,7 +519,8 @@ async function loadHonorChanges(refresh=false){
  const btn=$("honorRefresh");if(btn){btn.disabled=true;btn.textContent=refresh?"Skanowanie…":"Odświeżanie…";}
  $("honorStatus").textContent=refresh?"Pobieranie rankingu i porównywanie honoru graczy…":"Pobieranie zapisanej historii…";
  try{
-  const data=await api("/api/bot/honor-changes?server="+server()+"&refresh="+(refresh?"true":"false")+"&limit=1000");
+  let data=await api("/api/bot/honor-changes?server="+server()+"&refresh="+(refresh?"true":"false")+"&limit=1000");
+  if(refresh&&data.scan?.running){for(let attempt=0;attempt<120&&data.scan?.running;attempt++){const done=Number(data.scan.players_scanned||0);$("honorStatus").textContent="Skan honoru trwa w tle… dotychczas: "+fmtHonor(done)+" graczy.";await new Promise(resolve=>setTimeout(resolve,5000));data=await api("/api/bot/honor-changes?server="+server()+"&refresh=false&limit=1000");}}
   honorRows=data.events||[];honorPairs=data.pairs||[];$("honorTracked").textContent=fmtHonor(data.players_tracked||0);
   $("honorStatus").textContent=data.scan?.warning?"Błąd skanu: "+data.scan.warning:(data.scan?.refreshed?"Skan zakończony. Gracze: "+fmtHonor(data.scan.players_scanned)+", stron: "+data.scan.pages+".":"Ostatni zapis: "+(data.last_scan?new Date(data.last_scan*1000).toLocaleString("pl-PL"):"brak — uruchom pierwszy skan."));
   renderHonor();
