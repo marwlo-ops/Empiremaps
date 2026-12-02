@@ -1679,57 +1679,78 @@ async def _e4k_complete_players():
     return result, alliance_pages + rank_pages, len(alliance_map)
 
 
-@app.get("/api/bot/honor-changes")
-async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False, limit: int = 500, user: User = Depends(current_user)):
-    """Honor history from E4K alliance rosters + hgh, matching the Empirenew collector."""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", server):
-        raise HTTPException(400, "Nieprawidłowy serwer.")
-    key, now = server.upper(), time.time()
-    limit = max(50, min(int(limit), 1000))
-    scan_meta = {"refreshed": False, "players_scanned": 0, "pages": 0, "warning": None, "source": "Empire API: hgh + ain"}
-    if refresh:
-        try:
-            fetched, pages, alliance_count = await _e4k_complete_players()
-            normalized = {p["player_key"]: p for p in fetched if p["honor"] is not None}
-            if len(normalized) < 50:
-                raise RuntimeError(f"Too few honor records: {len(normalized)}; snapshot left unchanged")
-            with SessionLocal() as db:
-                previous = {x.player_key: x for x in db.query(HonorSnapshot).filter(HonorSnapshot.server == key).all()}
-                changes = []
-                for pid, current in normalized.items():
-                    old = previous.get(pid)
-                    if old:
-                        delta = current["honor"] - int(old.honor)
-                        if delta:
-                            changes.append({"player_key": pid, **current, "delta": delta, "before": int(old.honor), "after": current["honor"]})
-                        old.player_name, old.alliance = current["name"], current["alliance"]
-                        old.honor, old.observed_at = current["honor"], now
-                    else:
-                        db.add(HonorSnapshot(server=key, player_key=pid, player_name=current["name"],
-                            alliance=current["alliance"], honor=current["honor"], observed_at=now))
-                losses, gains = {}, {}
-                for item in changes:
-                    (gains if item["delta"] > 0 else losses).setdefault(abs(item["delta"]), []).append(item)
-                paired_loss, paired_gain = set(), set()
-                for amount in set(losses).intersection(gains):
-                    for loss, gain in zip(losses[amount], gains[amount]):
-                        pair_key = f"{key}:{int(now)}:{amount}:{loss['player_key']}:{gain['player_key']}"
-                        for item in (loss, gain):
-                            db.add(HonorChangeEvent(server=key, player_key=item["player_key"], player_name=item["name"],
-                                alliance=item["alliance"], delta=item["delta"], before_honor=item["before"],
-                                after_honor=item["after"], observed_at=now, pair_key=pair_key))
-                        paired_loss.add(loss["player_key"]); paired_gain.add(gain["player_key"])
-                for item in changes:
-                    if item["player_key"] not in paired_loss and item["player_key"] not in paired_gain:
+HONOR_TASKS: dict[str, asyncio.Task] = {}
+HONOR_SCAN_STATUS: dict[str, dict] = {}
+
+
+async def _run_honor_scan(key: str):
+    status = {"running": True, "refreshed": False, "players_scanned": 0, "pages": 0,
+              "warning": None, "source": "Empire API: hgh + ain", "started_at": datetime.now(timezone.utc).isoformat()}
+    HONOR_SCAN_STATUS[key] = status
+    try:
+        fetched, pages, alliance_count = await _e4k_complete_players()
+        normalized = {p["player_key"]: p for p in fetched if p["honor"] is not None}
+        if len(normalized) < 50:
+            raise RuntimeError(f"Too few honor records: {len(normalized)}; snapshot left unchanged")
+        now = time.time()
+        with SessionLocal() as db:
+            previous = {x.player_key: x for x in db.query(HonorSnapshot).filter(HonorSnapshot.server == key).all()}
+            changes = []
+            for pid, current in normalized.items():
+                old = previous.get(pid)
+                if old:
+                    delta = current["honor"] - int(old.honor)
+                    if delta:
+                        changes.append({"player_key": pid, **current, "delta": delta,
+                                        "before": int(old.honor), "after": current["honor"]})
+                    old.player_name, old.alliance = current["name"], current["alliance"]
+                    old.honor, old.observed_at = current["honor"], now
+                else:
+                    db.add(HonorSnapshot(server=key, player_key=pid, player_name=current["name"],
+                        alliance=current["alliance"], honor=current["honor"], observed_at=now))
+            losses, gains = {}, {}
+            for item in changes:
+                (gains if item["delta"] > 0 else losses).setdefault(abs(item["delta"]), []).append(item)
+            paired_loss, paired_gain = set(), set()
+            for amount in set(losses).intersection(gains):
+                for loss, gain in zip(losses[amount], gains[amount]):
+                    pair_key = f"{key}:{int(now)}:{amount}:{loss['player_key']}:{gain['player_key']}"
+                    for item in (loss, gain):
                         db.add(HonorChangeEvent(server=key, player_key=item["player_key"], player_name=item["name"],
                             alliance=item["alliance"], delta=item["delta"], before_honor=item["before"],
-                            after_honor=item["after"], observed_at=now, pair_key=""))
-                db.commit()
-            scan_meta.update({"refreshed": True, "players_scanned": len(fetched), "players_with_honor": len(normalized),
-                              "pages": pages, "alliances": alliance_count})
-        except Exception as exc:
-            logging.exception("E4K honor scan failed for %s", key)
-            scan_meta["warning"] = str(exc)[:400]
+                            after_honor=item["after"], observed_at=now, pair_key=pair_key))
+                    paired_loss.add(loss["player_key"]); paired_gain.add(gain["player_key"])
+            for item in changes:
+                if item["player_key"] not in paired_loss and item["player_key"] not in paired_gain:
+                    db.add(HonorChangeEvent(server=key, player_key=item["player_key"], player_name=item["name"],
+                        alliance=item["alliance"], delta=item["delta"], before_honor=item["before"],
+                        after_honor=item["after"], observed_at=now, pair_key=""))
+            db.commit()
+        HONOR_SCAN_STATUS[key] = {"running": False, "refreshed": True, "players_scanned": len(fetched),
+            "players_with_honor": len(normalized), "pages": pages, "alliances": alliance_count,
+            "warning": None, "source": "Empire API: hgh + ain", "finished_at": datetime.now(timezone.utc).isoformat()}
+    except Exception as exc:
+        logging.exception("E4K honor scan failed for %s", key)
+        HONOR_SCAN_STATUS[key] = {"running": False, "refreshed": False, "players_scanned": 0,
+            "pages": 0, "warning": str(exc)[:400], "source": "Empire API: hgh + ain",
+            "finished_at": datetime.now(timezone.utc).isoformat()}
+    finally:
+        HONOR_TASKS.pop(key, None)
+
+
+@app.get("/api/bot/honor-changes")
+async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False, limit: int = 500, user: User = Depends(current_user)):
+    """Historia honoru z pełnych rosterów E4K; skan działa w tle."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", server):
+        raise HTTPException(400, "Nieprawidłowy serwer.")
+    key = server.upper()
+    limit = max(50, min(int(limit), 1000))
+    if refresh:
+        task = HONOR_TASKS.get(key)
+        if task is None or task.done():
+            HONOR_SCAN_STATUS[key] = {"running": True, "refreshed": False, "players_scanned": 0,
+                "pages": 0, "warning": None, "source": "Empire API: hgh + ain"}
+            HONOR_TASKS[key] = asyncio.create_task(_run_honor_scan(key))
     with SessionLocal() as db:
         events = db.query(HonorChangeEvent).filter(HonorChangeEvent.server == key).order_by(
             HonorChangeEvent.observed_at.desc(), HonorChangeEvent.id.desc()).limit(limit).all()
@@ -1742,8 +1763,10 @@ async def bot_honor_changes(server: str = "E4K_PL1_BETA", refresh: bool = False,
     for row in rows:
         if row["pair_key"]:
             paired.setdefault(row["pair_key"], []).append(row)
+    scan = HONOR_SCAN_STATUS.get(key, {"running": False, "refreshed": False, "players_scanned": 0,
+        "pages": 0, "warning": None, "source": "Empire API: hgh + ain"})
     return {"server": key, "events": rows, "pairs": [v for v in paired.values() if len(v) == 2],
-            "players_tracked": tracked, "last_scan": latest[0] if latest else None, "scan": scan_meta}
+            "players_tracked": tracked, "last_scan": latest[0] if latest else None, "scan": scan}
 
 
 @app.get("/api/bot/calendar")
