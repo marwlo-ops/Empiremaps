@@ -1834,8 +1834,7 @@ async def _run_honor_scan(key: str):
                     db.add(HonorChangeEvent(server=key, player_key=item["player_key"], player_name=item["name"],
                         alliance=item["alliance"], delta=item["delta"], before_honor=item["before"],
                         after_honor=item["after"], observed_at=now, pair_key=""))
-            db.commit()
-        HONOR_SCAN_STATUS[key] = {"running": False, "refreshed": True, "players_scanned": len(fetched),
+            # Keep only seven days of detailed events; snapshots remain as the comparison baseline.\n            db.query(HonorChangeEvent).filter(HonorChangeEvent.server == key, HonorChangeEvent.observed_at < now - 7 * 86400).delete(synchronize_session=False)\n            db.commit()\n        HONOR_SCAN_STATUS[key] = {"running": False, "refreshed": True, "players_scanned": len(fetched),
             "players_with_honor": len(normalized), "pages": pages, "alliances": alliance_count,
             "warning": None, "source": "Empire API: hgh + ain", "finished_at": datetime.now(timezone.utc).isoformat()}
     except Exception as exc:
@@ -2090,6 +2089,35 @@ async def _push_monitor_loop():
         except Exception:
             logging.exception("Push monitor loop error")
         await asyncio.sleep(60)
+
+async def _honor_monitor_loop():
+    """Keep a rolling seven-day honor change feed for the complete E4K PL1 BETA server."""
+    key = "E4K_PL1_BETA"
+    # Start the one-time seven-day history import as soon as the service boots.
+    if key not in HONOR_HISTORY_IMPORT_TASKS:
+        HONOR_HISTORY_IMPORT_STATUS[key] = {"running": True, "imported": 0, "source": "Empirenew history"}
+        HONOR_HISTORY_IMPORT_TASKS[key] = asyncio.create_task(_run_honor_history_import(key))
+    # Take a baseline/update immediately, then keep checking at a bounded cadence.
+    while True:
+        try:
+            task = HONOR_TASKS.get(key)
+            if task is None or task.done():
+                HONOR_SCAN_STATUS[key] = {
+                    "running": True, "refreshed": False, "players_scanned": 0,
+                    "pages": 0, "warning": None, "source": "Empire API: hgh + ain",
+                    "started_at": datetime.now(timezone.utc).isoformat()
+                }
+                HONOR_TASKS[key] = asyncio.create_task(_run_honor_scan(key))
+        except Exception:
+            logging.exception("Honor monitor scheduler error")
+        await asyncio.sleep(900)
+
+
+@app.on_event("startup")
+async def start_honor_monitor():
+    if not getattr(app.state, "honor_monitor", None):
+        app.state.honor_monitor = asyncio.create_task(_honor_monitor_loop())
+
 
 @app.on_event("startup")
 async def start_push_monitor():
